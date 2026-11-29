@@ -6,7 +6,7 @@
  * - ส่งสรุปงานตอนเช้า + เตือนตามเวลา ผ่าน LINE (รวมหลายงานเป็นข้อความเดียวเพื่อประหยัดโควตา)
  */
 
-const BACKEND_VER = 73;   // เพิ่มทุกครั้งที่ deploy (โชว์ในหน้าสถานะระบบ)
+const BACKEND_VER = 74;   // เพิ่มทุกครั้งที่ deploy (โชว์ในหน้าสถานะระบบ)
 const SHEET_NAME = 'Tasks';
 // 'project' อยู่ท้ายสุด เพื่อให้ Sheet เดิมใช้ต่อได้โดยข้อมูลไม่เลื่อนคอลัมน์
 // 'source' = คีย์นัดหมายจาก Google Calendar (กันดึงซ้ำ)
@@ -224,10 +224,22 @@ function doPost(e) {
       case 'bill_filekind': return json_({ ok: true, bill: billFileKind_(body.id, body.fileId, body.kind) });
       case 'bill_fileorig': return json_({ ok: true, bill: billFileOrig_(body.id, body.fileId, body.orig) });
       case 'bill_images':  return json_({ ok: true, images: billImages_(body.fileIds, body.full) });
-      case 'claim_cfg':    return json_({ ok: true, cfg: JSON.parse(props.getProperty('CLAIM_CFG') || '{}') });
+      case 'claim_cfg': {   // ข้อมูลผู้รับเงิน (CLAIM_CFG) + รายชื่อบริษัท/โครงการที่เบิก (CLAIM_ORGS)
+        const cfg = JSON.parse(props.getProperty('CLAIM_CFG') || '{}');
+        const orgs = props.getProperty('CLAIM_ORGS');
+        if (orgs) cfg.orgs = JSON.parse(orgs);
+        return json_({ ok: true, cfg: cfg });
+      }
       case 'claim_cfg_set': {   // idFile ตั้งได้จากการอัปโหลดบัตรเท่านั้น (กันเครื่องอื่นเขียนทับ)
         const old = JSON.parse(props.getProperty('CLAIM_CFG') || '{}');
-        props.setProperty('CLAIM_CFG', JSON.stringify(Object.assign({}, body.cfg || {}, { idFile: old.idFile || '' })).slice(0, 8000));
+        const c = Object.assign({}, body.cfg || {}, { idFile: old.idFile || '' });
+        const orgs = c.orgs; delete c.orgs;
+        const size = t => Utilities.newBlob(t).getBytes().length;   // Script Property เก็บได้ค่าละ 9 KB (ภาษาไทย 3 byte/ตัว)
+        const js = JSON.stringify(c), jo = orgs ? JSON.stringify(orgs) : '';
+        if (size(js) > 9000) throw new Error('ข้อมูลผู้รับเงินยาวเกิน');
+        if (jo && size(jo) > 9000) throw new Error('รายชื่อบริษัท/โครงการเยอะเกิน ลองลบที่ไม่ใช้แล้ว หรือย่อที่อยู่');
+        props.setProperty('CLAIM_CFG', js);   // เดิมตัดที่ 8000 ตัวอักษร = JSON เสียได้
+        if (jo) props.setProperty('CLAIM_ORGS', jo);
         return json_({ ok: true });
       }
       case 'claim_idcard': return json_({ ok: true, ...claimIdCard_(body) });

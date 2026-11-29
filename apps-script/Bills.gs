@@ -5,7 +5,7 @@
  */
 
 const BILL_SHEET = 'Bills';
-const BILL_HEADERS = ['id', 'date', 'amount', 'desc', 'project', 'cat', 'pay', 'vendor', 'status', 'files', 'note', 'claim', 'submitted', 'paid', 'created', 'updated', 'vat', 'vatAmt'];
+const BILL_HEADERS = ['id', 'date', 'amount', 'desc', 'project', 'cat', 'pay', 'vendor', 'status', 'files', 'note', 'claim', 'submitted', 'paid', 'created', 'updated', 'vat', 'vatAmt', 'org'];   // org = เบิกจากบริษัท/โครงการไหน (ว่าง = ที่แรกในรายการ เช่น TIBD)
 // vat: yes = มี VAT (ใบกำกับภาษี) | no = ไม่มี VAT | '' = ยังไม่ระบุ · vatAmt: ยอด VAT ในบิล (รวมอยู่ในยอดแล้ว)
 const BILL_FOLDER = 'จดงาน - หลักฐานเบิกเงิน';
 const BILL_STATUS = ['draft', 'ready', 'submitted', 'paid'];   // ขาดหลักฐาน / พร้อมเบิก / ยื่นแล้ว / ได้เงินแล้ว
@@ -89,7 +89,7 @@ function billSave_(t) {
   const cur = row ? billsAll_().find(x => x.id === t.id) : null;
   const now = stamp_();
   const b = cur || { id: t.id || Utilities.getUuid().replace(/-/g, ''), files: [], status: 'draft', created: now, amount: '0' };
-  ['date', 'desc', 'project', 'cat', 'pay', 'vendor', 'note', 'claim', 'submitted', 'paid', 'vat', 'vatAmt'].forEach(k => {
+  ['date', 'desc', 'project', 'cat', 'pay', 'vendor', 'note', 'claim', 'submitted', 'paid', 'vat', 'vatAmt', 'org'].forEach(k => {
     if (t[k] !== undefined) b[k] = String(t[k]).trim();
   });
   if (t.amount !== undefined) {   // ส่งมาเฉพาะบางช่องได้ (ไม่ส่งยอด = คงยอดเดิม)
