@@ -515,7 +515,8 @@ const EXT_MIME = { pdf: 'application/pdf', ppt: 'application/vnd.ms-powerpoint',
 async function uploadDoc(file, onPct) {
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   const mime = EXT_MIME[ext] || file.type || 'application/octet-stream';
-  const { session } = await api('audio_start', { kind: 'slide', name: file.name, mime, size: file.size });
+  const start = async () => (await api('audio_start', { kind: 'slide', name: file.name, mime, size: file.size })).session;
+  let session = await start(), restarts = 0;
   const CH = 4 * 1024 * 1024;
   const b64 = blob => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => bad(new Error('อ่านไฟล์ไม่ได้')); r.readAsDataURL(blob); });
   let off = 0;
@@ -526,6 +527,7 @@ async function uploadDoc(file, onPct) {
       off = r.next || off + CH; tries = 0;
       if (onPct) onPct(Math.round(off / file.size * 100));
     } catch (e) {
+      if (/หมดอายุ/.test(e.message) && ++restarts <= 2) { session = await start(); off = 0; tries = 0; if (onPct) onPct(0); continue; }   // ลิงก์หมดอายุ → เริ่มใหม่เอง
       if (++tries > 3) throw e;
       await new Promise(ok => setTimeout(ok, 1500 * tries));
       try { const q = await api('audio_chunk', { session, total: file.size, probe: 1 }); if (q.done) return q.file; off = q.next; } catch (e2) {}

@@ -171,7 +171,7 @@
       }
       p.size = blob.size;
       if (!p.session) { p.session = (await api('audio_start', { name: p.name, mime: p.mime, size: p.size })).session; p.offset = 0; if (!files[p.id]) await putRec(stripFile(p)); }
-      let file = null, fails = 0;
+      let file = null, fails = 0, restarts = 0;
       while (!file) {
         try {
           const part = blob.slice(p.offset || 0, Math.min(p.size, (p.offset || 0) + CHUNK));
@@ -181,7 +181,13 @@
           if (!files[p.id]) await putRec(stripFile(p));
           render();
         } catch (err) {
-          if (/หมดอายุ/.test(err.message)) { p.session = ''; p.offset = 0; throw err; }
+          if (/หมดอายุ/.test(err.message)) {
+            // ลิงก์อัปของ Drive หมดอายุ (เช่น ปิดเครื่อง/ปิดแอปค้างไว้นาน) → ขอลิงก์ใหม่แล้วอัปตั้งแต่ต้องเอง เสียงยังอยู่ในเครื่อง
+            if (++restarts > 2) { p.session = ''; p.offset = 0; throw err; }
+            p.session = (await api('audio_start', { name: p.name, mime: p.mime, size: p.size })).session; p.offset = 0; fails = 0;
+            if (!files[p.id]) await putRec(stripFile(p));
+            render(); continue;
+          }
           if (++fails > 3) throw err;
           await new Promise(ok => setTimeout(ok, 1500 * fails));
           try { const q = await api('audio_chunk', { session: p.session, total: p.size, probe: 1 }); if (q.done) file = q.file; else p.offset = q.next; } catch (e) {}
@@ -259,4 +265,6 @@
     }
   });
   window.addEventListener('online', () => pend.filter(p => p.status === 'ready' && !busy[p.id] && p.err).forEach(upload));
+  // เปิดแอปกลับมา (เช่น เปิดเครื่องใหม่) → อัปที่ค้าง/ไม่สำเร็จต่อเอง
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine) pend.filter(p => p.status === 'ready' && !busy[p.id] && p.err).forEach(upload); });
 })();
