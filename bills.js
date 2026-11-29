@@ -131,7 +131,10 @@ function render() {
   {   // 💰 ยอดที่ยังไม่ได้เงินคืน (ทุกเดือน) ที่หัวหน้า
     const owe = bills.filter(b => b.status === 'draft' || b.status === 'ready' || b.status === 'submitted');
     const sub = bills.filter(b => b.status === 'submitted');
-    $('#vSub').textContent = owe.length ? `ยังไม่ได้เงินคืน ${baht(sum(owe))} · ${owe.length} บิล` + (sub.length ? ` (ยื่นแล้ว ${baht(sum(sub))})` : '') : 'จดไว้ก่อน หลักฐานค่อยตามมา';
+    const byOrg = {};
+    owe.forEach(b => { const n = orgName(orgOf(b)); byOrg[n] = (byOrg[n] || 0) + Number(b.amount || 0); });
+    const split = Object.keys(byOrg).length > 1 ? ' · ' + Object.entries(byOrg).sort((a, b) => b[1] - a[1]).map(([n, v]) => `${n} ${baht(v)}`).join(' · ') : '';
+    $('#vSub').textContent = owe.length ? `ยังไม่ได้เงินคืน ${baht(sum(owe))} · ${owe.length} บิล` + (split || (sub.length ? ` (ยื่นแล้ว ${baht(sum(sub))})` : '')) : 'จดไว้ก่อน หลักฐานค่อยตามมา';
   }
   $('#vTitle').textContent = view === 'home' ? 'เบิกเงิน' : view === 'summary' ? 'สรุปและย้อนหลัง' : view === 'files' ? 'คลังหลักฐาน'
     : tab === 'all' ? 'บิลทั้งหมด' : ST[tab].replace(/^\S+\s/, '');
@@ -345,9 +348,10 @@ function renderSummary(box) {
 
   // แยกหมวด / บริษัท ของเดือนที่เลือก
   const mb = bills.filter(b => inMonth(b, sumMonth));
-  [['แยกตามหมวด', 'cat', 'ไม่ระบุหมวด'], ['แยกตามโปรเจ็ค/บริษัท', 'project', 'ไม่ระบุ']].forEach(([title, key, none]) => {
+  [['แยกตามที่เบิก', 'org', ''], ['แยกตามหมวด', 'cat', 'ไม่ระบุหมวด'], ['แยกตามโปรเจ็ค', 'project', 'ไม่ระบุ']].forEach(([title, key, none]) => {
+    if (key === 'org' && orgList().length < 2) return;
     const g = {};
-    mb.forEach(b => { const k = b[key] || none; g[k] = (g[k] || 0) + Number(b.amount || 0); });
+    mb.forEach(b => { const k = key === 'org' ? orgName(orgOf(b)) : b[key] || none; g[k] = (g[k] || 0) + Number(b.amount || 0); });
     const rows = Object.entries(g).sort((a, b) => b[1] - a[1]);
     const sec = document.createElement('section');
     sec.className = 's-card';
@@ -390,6 +394,7 @@ function row(b) {
   body.className = 'body';
   body.innerHTML = '<span class="title"></span><span class="meta"></span><span class="b-proofs"></span>';
   const t = body.querySelector('.title');
+  if (b.org && orgList().length > 1) { const tag = document.createElement('span'); tag.className = 'tag org'; tag.textContent = '🏢 ' + orgName(orgOf(b)); t.appendChild(tag); }   // ที่อื่นที่ไม่ใช่ TIBD
   if (b.project) { const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = b.project; t.appendChild(tag); }
   t.append(b.desc);
   body.querySelector('.meta').textContent = [short(b.date), b.cat, vatOf(b) === 'yes' ? '🧾 VAT' : '', b.pay, view === 'list' && tab !== 'all' ? '' : ST[b.status]].filter(Boolean).join(' · ');
@@ -425,6 +430,9 @@ function row(b) {
 function parseQuick(text) {
   let s = text.trim(), project = '', amount = null, date = '', m;
   s = s.replace(/(^|\s)#(\S+)/, (a, sp, name) => { project = name; return sp; }).trim();
+  // @ชื่อย่อ = เบิกจากบริษัท/โครงการนั้น (เช่น "@บพท. ค่ารถ 350")
+  let org = '';
+  s = s.replace(/(^|\s)@(\S+)/, (a, sp, name) => { const o = orgList().find(x => [x.short, x.company].some(n => n && n.toLowerCase() === name.toLowerCase())); if (!o) return a; org = isMainOrg(o) ? '' : o.id; return sp; }).trim();
   // วันที่นำหน้า: วันนี้ / เมื่อวาน / เมื่อวานซืน / 28/10
   if ((m = s.match(/^(วันนี้|เมื่อวานซืน|เมื่อวาน)\s+/))) {
     const back = { 'วันนี้': 0, 'เมื่อวาน': 1, 'เมื่อวานซืน': 2 }[m[1]];
@@ -443,7 +451,7 @@ function parseQuick(text) {
   }
   if ((m = s.match(/^([\d,]+(?:\.\d{1,2})?)\s*(?:บาท|บ\.?)?\s+/))) { amount = m[1]; s = s.slice(m[0].length); }
   else if ((m = s.match(/\s+([\d,]+(?:\.\d{1,2})?)\s*(?:บาท|บ\.?)?$/))) { amount = m[1]; s = s.slice(0, m.index); }
-  return { amount: amount ? Number(amount.replace(/,/g, '')) : null, desc: s.trim(), project, date };
+  return { amount: amount ? Number(amount.replace(/,/g, '')) : null, desc: s.trim(), project, date, org };
 }
 
 $('#bQuick').addEventListener('submit', async e => {
@@ -452,7 +460,7 @@ $('#bQuick').addEventListener('submit', async e => {
   const p = parseQuick(input.value);
   if (!p.desc) return;
   const now = new Date().toISOString();
-  const b = { id: uid(), date: p.date || today(), amount: p.amount ?? 0, desc: p.desc, project: p.project, cat: '', pay: '', vendor: '', status: 'draft', files: [], note: '', created: now };
+  const b = { id: uid(), date: p.date || today(), amount: p.amount ?? 0, desc: p.desc, project: p.project, org: p.org || '', cat: '', pay: '', vendor: '', status: 'draft', files: [], note: '', created: now };
   if (!dupWarn(b)) return;
   input.value = '';
   upsert(b);
@@ -481,6 +489,7 @@ function openDlg(b) {
   editing = b;
   const f = form.elements;
   ['date', 'amount', 'desc', 'project', 'cat', 'pay', 'vendor', 'note', 'status', 'vat', 'vatAmt'].forEach(k => { f[k].value = b[k] ?? ''; });
+  orgOptions(f.org, b.org, true);
   if (!f.vat.value && vatOf(b)) f.vat.value = vatOf(b);
   if (!Number(b.amount)) f.amount.value = '';
   $('#bSuggest').hidden = true;
@@ -624,11 +633,19 @@ function renderSteps() {
   });
 }
 
+form.elements.org.addEventListener('change', () => {
+  const sel = form.elements.org;
+  if (sel.value !== '__new') return;
+  const o = addOrg();
+  orgOptions(sel, o ? o.id : '', true);
+  if (o) showStatus(`เพิ่ม ${orgName(o)} แล้ว · ใส่ที่อยู่/ผู้อนุมัติได้ที่ "ทำใบเบิก" → ข้อมูลใบเบิก`);
+});
 form.addEventListener('submit', async () => {
   if (!editing) return;
   const f = form.elements;
   const b = { ...editing };
   ['date', 'desc', 'project', 'cat', 'pay', 'vendor', 'note', 'vat'].forEach(k => { b[k] = f[k].value.trim(); });
+  b.org = f.org.value === orgList()[0].id || f.org.value === '__new' ? '' : f.org.value;   // ที่แรก (TIBD) เก็บเป็นค่าว่าง
   b.vatAmt = b.vat === 'yes' ? String(f.vatAmt.value).replace(/,/g, '').trim() : '';
   b.amount = Number(String(f.amount.value).replace(/,/g, '')) || 0;
   if ((b.date !== editing.date || b.amount !== Number(editing.amount)) && !dupWarn(b)) { dlg.showModal(); return; }
@@ -985,17 +1002,29 @@ $('#cAttach').onchange = () => LS.set('claimAttach', $('#cAttach').checked);
 $('#cVat').querySelectorAll('button').forEach(x => x.onclick = () => { cVat = x.dataset.v; renderClaim(); });
 $('#btnClaim').onclick = () => {
   const ready = bills.filter(b => b.status === 'ready');
+  // เบิกจาก: เริ่มที่ที่มีบิลพร้อมเบิกมากสุด
+  const cnt = {};
+  ready.forEach(b => { const id = orgOf(b).id; cnt[id] = (cnt[id] || 0) + 1; });
+  cfgOrg = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0] || orgList()[0].id;
+  orgOptions($('#cOrg'), cfgOrg);
+  $('#cOrg').closest('label').hidden = orgList().length < 2;
+  cVat = '*';
+  $('#cDate').value = today();
+  fillProj();
+  renderClaim();
+  loadCfg();
+  cDlg.showModal();
+};
+function fillProj() {
+  const ready = bills.filter(b => b.status === 'ready' && orgOf(b).id === cfgOrg);
   const projs = [...new Set(ready.map(b => b.project || ''))];
   const sel = $('#cProj');
   sel.innerHTML = '';
   sel.add(new Option('ทั้งหมด', '*'));
   projs.forEach(p => sel.add(new Option(p || 'ไม่ระบุโปรเจ็ค', p)));
-  cVat = '*';
-  $('#cDate').value = today();
-  renderClaim();
-  loadCfg();
-  cDlg.showModal();
-};
+  sel.closest('label').hidden = projs.length < 2;
+}
+$('#cOrg').onchange = () => { cfgOrg = $('#cOrg').value; fillProj(); renderClaim(); fillCfg(); };
 $('#cProj').onchange = renderClaim;
 function claimItems() {
   return [...$('#cList').querySelectorAll('input:checked')].map(i => bills.find(b => b.id === i.value)).filter(Boolean);
@@ -1004,7 +1033,7 @@ const isVat = b => vatOf(b) === 'yes';
 function renderClaim() {
   const p = $('#cProj').value;
   $('#cVat').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.v === cVat));
-  const list = bills.filter(b => b.status === 'ready' && (p === '*' || (b.project || '') === p)
+  const list = bills.filter(b => b.status === 'ready' && orgOf(b).id === orgById(cfgOrg).id && (p === '*' || (b.project || '') === p)
       && (cVat === '*' || (cVat === 'yes' ? isVat(b) : !isVat(b))))
     .sort((a, b) => (isVat(b) - isVat(a)) || (a.date || '').localeCompare(b.date || ''));
   const box = $('#cList');
@@ -1054,7 +1083,8 @@ function updateTotal() {
 const claimDate = () => $('#cDate').value || today();   // วันที่ในใบเบิก (แก้ได้)
 function claimNo(ymdStr) {
   const d = new Date((ymdStr || today()) + 'T00:00:00');
-  return `เบิก-${String(d.getFullYear()).slice(2)}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+  const o = orgById(cfgOrg), tag = isMainOrg(o) ? '' : (o.short || '').replace(/[\s/]+/g, '') + '-';   // ที่อื่นที่ไม่ใช่ TIBD: ใส่ชื่อย่อในเลขที่
+  return `เบิก-${tag}${String(d.getFullYear()).slice(2)}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
 }
 /* ชุดเอกสาร: รวม = 1 ใบ (แบ่งหัวข้อ มี/ไม่มี VAT) | แยก = 2 ใบ เลขต่อท้าย -V / -N */
 function claimDocs() {
@@ -1088,16 +1118,50 @@ $('#btnCopy').onclick = async () => {
 /* ---------- ข้อมูลบนใบเบิก (เก็บที่ระบบ ใช้ได้ทุกเครื่อง) ---------- */
 const CFG_DEFAULT = { company: 'บริษัท ทีไอบีดี จำกัด', short: 'TIBD', addr: '8/24 ซอยนาวงประชาพัฒนา 6 แขวงสีกัน เขตดอนเมือง กรุงเทพมหานคร',
   contact: 'โทร. 097-297-1777  Email : nutto0925@gmail.com', payer: 'นายณัชพล สมรักษ์', payee: 'นิติธร สีดำ', payeeAddr: '', payeeId: '', wht: '', idFile: '', idShow: true };
+/* 🏢 เบิกได้หลายบริษัท/โครงการ: ข้อมูลหัวใบเบิกแยกต่อที่ (orgs) · ข้อมูลผู้รับเงินใช้ร่วม
+   บิลเก็บ id ที่เบิกในช่อง org · ว่าง = ที่แรก (TIBD) บิลเดิมจึงไม่ต้องแก้ */
+const ORG_F = ['company', 'short', 'addr', 'contact', 'payer', 'wht', 'acct'];
 const CF = { company: '#cfCompany', short: '#cfShort', addr: '#cfAddr', contact: '#cfContact', payer: '#cfPayer', payee: '#cfPayee', payeeAddr: '#cfPayeeAddr', payeeId: '#cfPayeeId', wht: '#cfWht', acct: '#cfAcct' };
-let claimCfg = { ...CFG_DEFAULT, ...LS.get('claimCfg', {}) };
+let claimCfg = withOrgs({ ...CFG_DEFAULT, ...LS.get('claimCfg', {}) });
+let cfgOrg = '';   // id ของที่เบิกที่กำลังแก้/ทำใบเบิก
+function withOrgs(c) {
+  if (!Array.isArray(c.orgs) || !c.orgs.length) c.orgs = [Object.assign({ id: 'tibd' }, ...ORG_F.map(k => ({ [k]: c[k] || '' })))];   // ย้ายข้อมูลเดิม (ชุดเดียว) เป็นที่แรก
+  return c;
+}
+const orgList = () => claimCfg.orgs;
+const orgById = id => orgList().find(o => o.id === id) || orgList()[0];
+const orgOf = b => orgById(b.org || '');
+const orgName = o => o.short || o.company || 'ไม่มีชื่อ';
+const isMainOrg = o => o === orgList()[0];
+/** ข้อมูลที่ใช้บนใบเบิกของที่นั้น = ข้อมูลผู้รับเงิน + หัวบริษัท/โครงการ */
+const orgCfg = id => Object.assign({}, claimCfg, ...ORG_F.map(k => ({ [k]: orgById(id)[k] || '' })));
+function orgOptions(sel, cur, withNew) {
+  sel.innerHTML = '';
+  const cnt = {};
+  if (sel.id === 'cOrg') bills.forEach(b => { if (b.status === 'ready') { const id = orgOf(b).id; cnt[id] = (cnt[id] || 0) + 1; } });   // ใบเบิก: บอกจำนวนบิลพร้อมเบิก
+  orgList().forEach(o => sel.add(new Option(orgName(o) + (o.company && o.short && o.company !== o.short ? ' · ' + o.company : '') + (cnt[o.id] ? ` (${cnt[o.id]})` : ''), o.id)));
+  if (withNew) sel.add(new Option('＋ เพิ่มบริษัท/โครงการใหม่…', '__new'));
+  sel.value = orgById(cur || '').id;
+}
+function addOrg() {
+  const name = (prompt('ชื่อบริษัท/โครงการที่จะเบิก (ชื่อย่อ เช่น บพท. หรือ ABC)') || '').trim();
+  if (!name) return null;
+  const o = { id: 'o' + Date.now().toString(36), company: name, short: name, addr: '', contact: '', payer: '', wht: '', acct: '' };
+  claimCfg.orgs.push(o);
+  saveCfg();
+  return o;
+}
 function fillCfg() {
-  Object.entries(CF).forEach(([k, sel]) => { $(sel).value = claimCfg[k] || ''; });
+  const o = orgById(cfgOrg);
+  Object.entries(CF).forEach(([k, sel]) => { $(sel).value = (ORG_F.includes(k) ? o[k] : claimCfg[k]) || ''; });
+  $('#cfOrgH').textContent = `🏢 ข้อมูลของ ${orgName(o)}` + (orgList().length > 1 ? ' (เลือกที่ช่อง "เบิกจาก" ด้านบน)' : '');
+  $('#cfOrgDel').hidden = isMainOrg(o);
   $('#cfIdShow').checked = claimCfg.idShow !== false;
   $('#cfIdState').textContent = claimCfg.idFile ? '✅ อัปโหลดแล้ว' : 'ยังไม่มี';
   $('#cfIdDel').hidden = !claimCfg.idFile;
   $('#cfIdBtn').textContent = claimCfg.idFile ? '📇 เปลี่ยนรูปบัตร' : '📇 อัปโหลดสำเนาบัตรประชาชน';
 }
-function saveCfg() { LS.set('claimCfg', claimCfg); clearTimeout(cfgTimer); cfgTimer = setTimeout(() => api('claim_cfg_set', { cfg: claimCfg }).catch(() => {}), 500); }
+function saveCfg() { LS.set('claimCfg', claimCfg); clearTimeout(cfgTimer); cfgTimer = setTimeout(() => api('claim_cfg_set', { cfg: claimCfg }).catch(err => showStatus('บันทึกข้อมูลใบเบิกไม่สำเร็จ: ' + err.message)), 500); }
 $('#cfIdShow').onchange = () => { claimCfg.idShow = $('#cfIdShow').checked; saveCfg(); };
 $('#cfIdBtn').onclick = () => { $('#cfIdFile').value = ''; $('#cfIdFile').click(); };
 $('#cfIdFile').onchange = async e => {
@@ -1107,7 +1171,7 @@ $('#cfIdFile').onchange = async e => {
   try {
     const prep = await prepare(file);
     const r = await api('claim_idcard', { data: prep.data, mime: prep.mime });
-    claimCfg = { ...claimCfg, ...r.cfg };
+    claimCfg = withOrgs({ ...claimCfg, ...r.cfg });
     if (r.idNo && !claimCfg.payeeId) claimCfg.payeeId = r.idNo;   // อ่านเลขบัตรจากรูปได้ = เติมให้
     LS.set('claimCfg', claimCfg);
     if (r.idNo) api('claim_cfg_set', { cfg: claimCfg }).catch(() => {});
@@ -1117,17 +1181,28 @@ $('#cfIdFile').onchange = async e => {
 };
 $('#cfIdDel').onclick = async () => {
   if (!confirm('ลบสำเนาบัตรประชาชนออกจากระบบ? (ไฟล์จะไปอยู่ถังขยะของ Google Drive)')) return;
-  try { const r = await api('claim_idcard', { remove: true }); claimCfg = { ...claimCfg, ...r.cfg }; LS.set('claimCfg', claimCfg); fillCfg(); }
+  try { const r = await api('claim_idcard', { remove: true }); claimCfg = withOrgs({ ...claimCfg, ...r.cfg }); LS.set('claimCfg', claimCfg); fillCfg(); }
   catch (err) { showStatus('ลบไม่สำเร็จ: ' + err.message); }
 };
 let cfgTimer = null;
 Object.entries(CF).forEach(([k, sel]) => $(sel).addEventListener('input', () => {
-  claimCfg[k] = $(sel).value.trim();
+  if (ORG_F.includes(k)) { orgById(cfgOrg)[k] = $(sel).value.trim(); if (k === 'short' || k === 'company') orgOptions($('#cOrg'), cfgOrg); }
+  else claimCfg[k] = $(sel).value.trim();
   saveCfg();
 }));
+$('#cfOrgAdd').onclick = () => { const o = addOrg(); if (!o) return; cfgOrg = o.id; orgOptions($('#cOrg'), o.id); renderClaim(); fillCfg(); $('#cfCompany').focus(); };
+$('#cfOrgDel').onclick = () => {
+  const o = orgById(cfgOrg);
+  if (isMainOrg(o)) return;
+  const used = bills.filter(b => b.org === o.id).length;
+  if (used) return showStatus(`ลบไม่ได้ ยังมี ${used} บิลที่เบิกจาก ${orgName(o)} (ย้ายบิลไปที่อื่นก่อน)`);
+  if (!confirm(`ลบ "${orgName(o)}" ออกจากรายการที่เบิก?`)) return;
+  claimCfg.orgs = orgList().filter(x => x !== o); saveCfg();
+  cfgOrg = orgList()[0].id; orgOptions($('#cOrg'), cfgOrg); renderClaim(); fillCfg();
+};
 async function loadCfg() {
   fillCfg();
-  try { const { cfg } = await api('claim_cfg'); if (cfg && Object.keys(cfg).length) { claimCfg = { ...CFG_DEFAULT, ...cfg }; LS.set('claimCfg', claimCfg); fillCfg(); } } catch {}
+  try { const { cfg } = await api('claim_cfg'); if (cfg && Object.keys(cfg).length) { claimCfg = withOrgs({ ...CFG_DEFAULT, ...cfg }); LS.set('claimCfg', claimCfg); orgOptions($('#cOrg'), cfgOrg); fillCfg(); renderClaim(); } } catch {}
   if (!claimCfg.payee) $('#cCfg').open = true;   // ยังไม่ได้ใส่ชื่อผู้รับเงิน = เปิดให้กรอก
 }
 
@@ -1204,7 +1279,7 @@ $('#btnPrint').onclick = async () => {
   if (!claimItems().length) return;
   // แสดงในแอป (ไม่ใช้หน้าต่างใหม่ — iPad/iPhone มักบล็อกป๊อปอัป)
   pvOpen('<p class="pv-wait">กำลังเตรียมใบเบิกและภาพหลักฐาน… (ถ้ามี PDF อาจใช้เวลาราว 30 วินาที)</p>');
-  const c = claimCfg;
+  const c = orgCfg(cfgOrg);
   const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
   const docs = claimDocs();
   const attach = $('#cAttach').checked;
@@ -1352,9 +1427,10 @@ function claimMail(docs) {
     .concat(all.slice(0, 40).map((b, i) => `${i + 1}. ${b.date} ${b.desc}${b.project ? ' [' + b.project + ']' : ''} ${baht(Number(b.amount))}`))
     .concat(all.length > 40 ? ['…'] : [])
     .concat(['', '(แนบไฟล์ PDF ใบเบิกและหลักฐาน)', '', 'ขอบคุณครับ', claimCfg.payee || '']).join('\n');
-  if (!claimCfg.acct && !confirm('ยังไม่ได้ใส่อีเมลฝ่ายบัญชี (ตั้งได้ที่ ⚙ ข้อมูลบนใบเบิก)\nเปิดอีเมลแบบไม่ใส่ผู้รับไปก่อนไหม?')) return;
+  const acct = orgCfg(cfgOrg).acct;
+  if (!acct && !confirm('ยังไม่ได้ใส่อีเมลฝ่ายบัญชี (ตั้งได้ที่ ⚙ ข้อมูลบนใบเบิก)\nเปิดอีเมลแบบไม่ใส่ผู้รับไปก่อนไหม?')) return;
   alert('ขั้นตอน\n1) กด 🖨 พิมพ์ / บันทึก PDF เก็บไฟล์ไว้ก่อน\n2) แอปอีเมลจะเปิดพร้อมหัวเรื่องและสรุป แนบไฟล์ PDF แล้วกดส่งเองครับ');
-  location.href = `mailto:${encodeURIComponent(claimCfg.acct || '')}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(body)}`;
+  location.href = `mailto:${encodeURIComponent(acct || '')}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(body)}`;
 }
 $('#btnCCancel').onclick = () => cDlg.close();
 $('#btnSubmitted').onclick = async () => {

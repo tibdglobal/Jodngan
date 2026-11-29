@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@500;600;700&family=IBM+Plex+Sans+Thai+Looped:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=116">
+  <link rel="stylesheet" href="style.css?v=117">
 </head>
 <body class="bills">
   <header class="top">
@@ -106,7 +106,8 @@
       </div>
       <label>รายละเอียด <input name="desc" required></label>
       <div class="row">
-        <label>โปรเจ็ค / บริษัท <input name="project" list="bProjList" placeholder="ไม่ระบุ"><datalist id="bProjList"></datalist></label>
+        <label>เบิกจาก <select name="org" id="bOrg"></select></label>
+        <label>โปรเจ็ค <input name="project" list="bProjList" placeholder="ไม่ระบุ"><datalist id="bProjList"></datalist></label>
       </div>
       <div class="field">
         <label>หมวด <input name="cat" placeholder="แตะเลือกด้านล่าง หรือพิมพ์หมวดเอง"></label>
@@ -186,11 +187,10 @@
     <form method="dialog" id="cForm">
       <h2 tabindex="-1" autofocus>สร้างใบเบิก</h2>
       <div class="row">
+        <label>เบิกจาก <select id="cOrg"></select></label>
         <label>วันที่ในใบเบิก <input type="date" id="cDate"></label>
-        <label>โปรเจ็ค / บริษัท
-          <select id="cProj"></select>
-        </label>
       </div>
+      <label>โปรเจ็ค <select id="cProj"></select></label>
       <div class="field">
         <span class="field-label">VAT</span>
         <div class="seg" id="cVat"><button type="button" data-v="*">ทั้งหมด</button><button type="button" data-v="yes">มี VAT</button><button type="button" data-v="no">ไม่มี VAT</button></div>
@@ -208,18 +208,21 @@
         </div>
       </details>
       <details class="c-cfg" id="cCfg">
-        <summary>⚙ ข้อมูลบนใบเบิก (บริษัท · ผู้จ่าย · ผู้รับเงิน)</summary>
+        <summary>⚙ ข้อมูลบนใบเบิก (บริษัท/โครงการ · ผู้จ่าย · ผู้รับเงิน)</summary>
         <div class="c-cfg-body">
-          <label>ชื่อบริษัท <input id="cfCompany"></label>
+          <p class="field-label" id="cfOrgH">🏢 ที่เบิก</p>
+          <label>ชื่อบริษัท / โครงการ <input id="cfCompany"></label>
           <label>ชื่อย่อ (ต่อท้ายหัวรายงาน) <input id="cfShort" placeholder="เช่น TIBD"></label>
           <label>ที่อยู่ <input id="cfAddr"></label>
           <label>โทร / อีเมล <input id="cfContact"></label>
           <label>ผู้จ่ายเงิน (ลงชื่อ) <input id="cfPayer"></label>
+          <label>หักภาษี ณ ที่จ่าย (%) <input id="cfWht" inputmode="decimal" placeholder="0"></label>
+          <label>อีเมลฝ่ายบัญชี (ส่งใบเบิก) <input id="cfAcct" type="email" inputmode="email" placeholder="ไม่ใส่ก็ได้"></label>
+          <div class="c-btns"><button type="button" class="mini" id="cfOrgAdd">＋ เพิ่มบริษัท/โครงการ</button><button type="button" class="mini" id="cfOrgDel">🗑 ลบที่นี้</button></div>
+          <p class="field-label">👤 ผู้รับเงิน (ใช้ทุกที่)</p>
           <label>ผู้รับเงิน / ผู้สำรองจ่าย <input id="cfPayee" placeholder="ชื่อ-สกุล ของคุณ"></label>
           <label>ที่อยู่ผู้รับเงิน <input id="cfPayeeAddr" placeholder="ไม่ใส่ก็ได้"></label>
           <label>เลขบัตรประชาชนผู้รับเงิน <input id="cfPayeeId" inputmode="numeric" maxlength="17" placeholder="ไม่ใส่ก็ได้"></label>
-          <label>หักภาษี ณ ที่จ่าย (%) <input id="cfWht" inputmode="decimal" placeholder="0"></label>
-          <label>อีเมลฝ่ายบัญชี (ส่งใบเบิก) <input id="cfAcct" type="email" inputmode="email" placeholder="ไม่ใส่ก็ได้"></label>
           <div class="id-up">
             <span class="field-label">สำเนาบัตรประชาชน (แสดงในใบสำคัญรับเงิน)</span>
             <div class="id-row"><button type="button" id="cfIdBtn" class="mini">📇 อัปโหลดสำเนาบัตรประชาชน</button><span id="cfIdState" class="hint"></span><button type="button" id="cfIdDel" class="mini" hidden>ลบ</button></div>
@@ -249,7 +252,7 @@
     <a href="vault.html"><span aria-hidden="true">🔐</span>รหัส</a>
   </nav>
 
-  <script src="hub.js?v=116"></script>
-  <script src="bills.js?v=116"></script>
+  <script src="hub.js?v=117"></script>
+  <script src="bills.js?v=117"></script>
 </body>
 </html>
