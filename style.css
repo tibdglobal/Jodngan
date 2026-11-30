@@ -2405,3 +2405,4 @@ img[data-thid]:not([src]) { background: var(--sunken); min-height: 60px; }
 .ph-view::before, .ph-view::after { display: none !important; }
 .ph-view img { touch-action: pinch-zoom; }
 .tag.org { background: color-mix(in srgb, #3a7bd5 16%, transparent); color: #2456a0; }
+.undo-btn { color: var(--muted, #6b7280); margin-right: 6px; }

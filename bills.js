@@ -177,12 +177,23 @@ function render() {
     return;
   }
 
-  if (tab === 'submitted') {
-    // จัดกลุ่มตามใบเบิก (กด "ได้เงินแล้ว" = ทั้งใบ รวมรายการจากเดือนอื่นในใบเดียวกัน)
+  if (tab === 'submitted' || tab === 'paid') {
+    // จัดกลุ่มตามใบเบิก (กด "ได้เงินแล้ว" = ทั้งใบ รวมรายการจากเดือนอื่นในใบเดียวกัน) · มีปุ่มย้อนกลับทั้งใบ เผื่อกดผิด
     const groups = {};
     list.forEach(b => { (groups[b.claim || 'ไม่ระบุใบเบิก'] = groups[b.claim || 'ไม่ระบุใบเบิก'] || []).push(b); });
     Object.entries(groups).forEach(([claim, items]) => {
-      const whole = bills.filter(b => b.status === 'submitted' && (b.claim || 'ไม่ระบุใบเบิก') === claim);
+      const whole = bills.filter(b => b.status === tab && (b.claim || 'ไม่ระบุใบเบิก') === claim);
+      if (tab === 'paid') {
+        const sec = section(`${claim} · ${baht(sum(whole))}` + (whole.length > items.length ? ` (รวมเดือนอื่น ${whole.length - items.length})` : ''));
+        const back = document.createElement('button');
+        back.className = 'mini paid-btn undo-btn';
+        back.textContent = '↩ ยังไม่ได้เงิน';
+        back.onclick = () => { if (confirm(`ย้อน ${claim} (${whole.length} รายการ) กลับเป็น "รอเงินคืน"?`)) quickMark(whole, 'submitted'); };
+        sec.querySelector('h3').appendChild(back);
+        items.forEach(b => sec.querySelector('.items').appendChild(row(b)));
+        box.appendChild(sec);
+        return;
+      }
       const sec = section(`${claim} · ${baht(sum(whole))}` + (whole.length > items.length ? ` (รวมเดือนอื่น ${whole.length - items.length})` : ''));
       const since = whole.map(b => b.submitted).filter(Boolean).sort()[0];
       if (since) {
@@ -197,6 +208,11 @@ function render() {
       btn.textContent = '✅ ได้เงินแล้ว';
       btn.onclick = () => quickMark(whole, 'paid');
       sec.querySelector('h3').appendChild(btn);
+      const back = document.createElement('button');
+      back.className = 'mini paid-btn undo-btn';
+      back.textContent = '↩ ยังไม่ได้ส่ง';
+      back.onclick = () => { if (confirm(`ย้อน ${claim} (${whole.length} รายการ) กลับเป็น "พร้อมเบิก"?\nทำใบเบิกใหม่ได้ตามปกติ`)) quickMark(whole, 'ready'); };
+      sec.querySelector('h3').appendChild(back);
       items.forEach(b => sec.querySelector('.items').appendChild(row(b)));
       box.appendChild(sec);
     });
@@ -1443,7 +1459,7 @@ $('#btnSubmitted').onclick = async () => {
   for (const d of docs) await mark(d.groups.flatMap(x => x[1]).map(b => b.id), 'submitted', d.no);
 };
 
-/* เปลี่ยนสถานะแบบแตะเดียว + ปุ่มยกเลิก (ย้อนกลับได้ 6 วินาที) */
+/* เปลี่ยนสถานะแบบแตะเดียว + ปุ่มยกเลิก (ย้อนกลับได้ 10 วินาที · หลังจากนั้นใช้ปุ่ม ↩ ที่หัวใบเบิก หรือแตะขั้นในหน้ารายละเอียด) */
 let toastTimer = null;
 function toast(msg, undo) {
   $('#toastMsg').textContent = msg;
@@ -1451,21 +1467,31 @@ function toast(msg, undo) {
   $('#toastUndo').onclick = () => { $('#toast').hidden = true; if (undo) undo(); };
   $('#toast').hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 6000);
+  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 10000);
 }
 async function quickMark(list, status, quiet) {
-  const prev = list.map(b => [b.id, b.status]);
+  const prev = list.map(snap);
   const label = { draft: '📝 ขาดหลักฐาน', ready: '📎 พร้อมเบิก', submitted: '📤 ส่งเบิกแล้ว', paid: '✅ ได้เงินคืนแล้ว' }[status];
   const what = list.length === 1 ? (list[0].desc || 'รายการนี้') : `${list.length} รายการ`;
-  if (!quiet) toast(`${label} · ${what}`, async () => {
-    // ย้อนกลับ: แยกตามสถานะเดิม
-    const by = {};
-    prev.forEach(([id, st]) => { (by[st] = by[st] || []).push(id); });
-    for (const st of Object.keys(by)) await mark(by[st], st, st === 'submitted' ? claimNo() : '');
-  });
+  if (!quiet) toast(`${label} · ${what}`, () => restore(prev));   // ย้อนกลับ = คืนค่าเดิมทุกช่อง (เลขที่ใบเบิก/วันที่ยื่นไม่หาย)
+  if (status === 'submitted' && list.some(b => b.status === 'paid')) {
+    // ได้เงินแล้ว → รอเงินคืน: คงเลขที่ใบเบิกและวันที่ยื่นเดิม
+    return restore(prev.map(x => x.status === 'paid' ? { ...x, status: 'submitted', paid: '' } : x));
+  }
   await mark(list.map(b => b.id), status, status === 'submitted' ? claimNo() : '');
 }
 
+const snap = b => ({ id: b.id, status: b.status, claim: b.claim || '', submitted: b.submitted || '', paid: b.paid || '' });
+/** คืนสถานะ/เลขที่ใบเบิก/วันที่ ตามที่จำไว้ (ใช้กับปุ่มย้อนกลับ) */
+async function restore(snaps) {
+  snaps.forEach(s => { const b = bills.find(x => x.id === s.id); if (b) Object.assign(b, s); });
+  LS.set('bills', bills);
+  render();
+  try {
+    for (const s of snaps) { const { bill } = await api('bill_save', { bill: s }); upsert(bill); }
+    render();
+  } catch (e) { showStatus('ย้อนกลับไม่สำเร็จ: ' + e.message); }
+}
 async function mark(ids, status, claim) {
   ids.forEach(id => {
     const b = bills.find(x => x.id === id);
