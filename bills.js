@@ -74,6 +74,8 @@ async function sync() {
     LS.set('bills', bills);
     showStatus('');
     render();
+    // รายชื่อที่เบิก (บริษัท/โครงการ) ต้องมีตั้งแต่เปิดหน้า ไม่งั้นเครื่องที่ยังไม่เคยเปิดใบเบิกจะนับทุกบิลเป็น TIBD
+    api('claim_cfg').then(({ cfg: c }) => { if (c && Object.keys(c).length) { claimCfg = withOrgs({ ...CFG_DEFAULT, ...c }); LS.set('claimCfg', claimCfg); render(); } }).catch(() => {});
   } catch (e) {
     showStatus('ดึงข้อมูลไม่สำเร็จ: ' + e.message);
   } finally {
@@ -1099,7 +1101,7 @@ function updateTotal() {
 const claimDate = () => $('#cDate').value || today();   // วันที่ในใบเบิก (แก้ได้)
 function claimNo(ymdStr) {
   const d = new Date((ymdStr || today()) + 'T00:00:00');
-  const o = orgById(cfgOrg), tag = isMainOrg(o) ? '' : (o.short || '').replace(/[\s/]+/g, '') + '-';   // ที่อื่นที่ไม่ใช่ TIBD: ใส่ชื่อย่อในเลขที่
+  const o = orgById(cfgOrg), nm = (o.short || o.company || 'อื่น').replace(/[\s/]+/g, '').slice(0, 12), tag = isMainOrg(o) ? '' : nm + '-';   // ไม่มีชื่อย่อ = ใช้ต้นชื่อเต็ม (กันเลขซ้ำกับ TIBD)   // ที่อื่นที่ไม่ใช่ TIBD: ใส่ชื่อย่อในเลขที่
   return `เบิก-${tag}${String(d.getFullYear()).slice(2)}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
 }
 /* ชุดเอกสาร: รวม = 1 ใบ (แบ่งหัวข้อ มี/ไม่มี VAT) | แยก = 2 ใบ เลขต่อท้าย -V / -N */
@@ -1147,7 +1149,7 @@ function withOrgs(c) {
 const orgList = () => claimCfg.orgs;
 const orgById = id => orgList().find(o => o.id === id) || orgList()[0];
 const orgOf = b => orgById(b.org || '');
-const orgName = o => o.short || o.company || 'ไม่มีชื่อ';
+const orgName = o => o.short || (o.company && o.company.length > 18 ? o.company.slice(0, 18) + '…' : o.company) || 'ไม่มีชื่อ';   // ไม่มีชื่อย่อ = ตัดชื่อยาวให้สั้น
 const isMainOrg = o => o === orgList()[0];
 /** ข้อมูลที่ใช้บนใบเบิกของที่นั้น = ข้อมูลผู้รับเงิน + หัวบริษัท/โครงการ */
 const orgCfg = id => Object.assign({}, claimCfg, ...ORG_F.map(k => ({ [k]: orgById(id)[k] || '' })));
@@ -1156,8 +1158,10 @@ function orgOptions(sel, cur, withNew) {
   const cnt = {};
   if (sel.id === 'cOrg') bills.forEach(b => { if (b.status === 'ready') { const id = orgOf(b).id; cnt[id] = (cnt[id] || 0) + 1; } });   // ใบเบิก: บอกจำนวนบิลพร้อมเบิก
   orgList().forEach(o => sel.add(new Option(orgName(o) + (o.company && o.short && o.company !== o.short ? ' · ' + o.company : '') + (cnt[o.id] ? ` (${cnt[o.id]})` : ''), o.id)));
+  // บิลชี้ไปที่เบิกที่เครื่องนี้ยังไม่รู้จัก → คงค่าเดิมไว้ (กันบันทึกแล้วกลายเป็น TIBD)
+  if (cur && !orgList().some(o => o.id === cur)) sel.add(new Option('ที่เบิกอื่น (ยังโหลดชื่อไม่เสร็จ)', cur));
   if (withNew) sel.add(new Option('＋ เพิ่มบริษัท/โครงการใหม่…', '__new'));
-  sel.value = orgById(cur || '').id;
+  sel.value = cur && [...sel.options].some(op => op.value === cur) ? cur : orgById(cur || '').id;
 }
 function addOrg() {
   const name = (prompt('ชื่อบริษัท/โครงการที่จะเบิก (ชื่อย่อ เช่น บพท. หรือ ABC)') || '').trim();
