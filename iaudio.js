@@ -41,6 +41,11 @@
         <button type="button" class="mini" id="auStart">🔴 อัดเสียง</button>
         <button type="button" class="mini" id="auFile">📁 อัปไฟล์เสียง</button>
       </div>
+      <div class="au-opt" id="auOpt">
+        <label class="au-sel" id="auMicL" hidden>ไมค์ <select id="auMic"></select></label>
+        <label id="auTabL" hidden><input type="checkbox" id="auTab"> รวมเสียงคนในแท็บ Meet</label>
+        <label><input type="checkbox" id="auAuto"> อัปเสร็จแล้วส่งถอดเสียงเอง</label>
+      </div>
       <p class="hint" id="auHint">อัดในแอปหรืออัปไฟล์ที่อัดไว้ (m4a mp3 wav …) เก็บใน Drive · ระหว่างอัดเก็บในเครื่องทุก 10 วิ เน็ตหลุดเสียงไม่หาย · iPhone ต้องเปิดจอค้างไว้ระหว่างอัด</p>
     </section>`);
   $('#mCam').insertAdjacentHTML('afterend', '<button type="button" id="mMic" class="icon-btn" aria-label="อัดเสียงประชุม">🎙</button>');
@@ -90,16 +95,39 @@
   async function start() {
     if (rec) return;
     if (!navigator.mediaDevices || !window.MediaRecorder) return showStatus('เครื่องนี้อัดเสียงในแอปไม่ได้ ใช้ 📁 อัปไฟล์เสียงแทน');
-    let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } }); }
-    catch (e) { return showStatus('เปิดไมค์ไม่ได้: ' + (e.name === 'NotAllowedError' ? 'ยังไม่ได้อนุญาตให้ใช้ไมค์' : e.message)); }
+    let stream, tab = null, ac = null, out;
+    // ปิด autoGainControl: ระบบเร่งเสียงเองตอนห้องเงียบ ทำให้เสียงพัดลม/เสียงห้องดังขึ้นมาและเสียงพูดดังจนแตก ไม่เหมาะกับการถอดเสียง
+    const want = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
+    const micId = LS.get('auMic', '');
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: micId ? Object.assign({ deviceId: { exact: micId } }, want) : want }); }
+    catch (e) {
+      if (micId && e.name === 'OverconstrainedError') { LS.set('auMic', ''); try { stream = await navigator.mediaDevices.getUserMedia({ audio: want }); } catch (e2) { e = e2; } }
+      if (!stream) return showStatus('เปิดไมค์ไม่ได้: ' + (e.name === 'NotAllowedError' ? 'ยังไม่ได้อนุญาตให้ใช้ไมค์' : e.message));
+    }
+    listMics();
+    out = stream;
+    // คอม: รวมเสียงคนที่เข้าประชุมออนไลน์จากแท็บ Meet (เลือกแท็บแล้วติ๊ก "แชร์เสียงในแท็บ") ผสมกับไมค์
+    if ($('#auTab').checked && !$('#auTabL').hidden) {
+      try {
+        tab = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, preferCurrentTab: false, selfBrowserSurface: 'exclude', systemAudio: 'include' });
+        tab.getVideoTracks().forEach(t => t.stop());
+        if (!tab.getAudioTracks().length) { tab = null; showStatus('ไม่ได้เสียงจากแท็บ (ตอนเลือกแท็บต้องติ๊ก "แชร์เสียงในแท็บ") อัดเฉพาะไมค์ต่อ'); }
+      } catch (e) { tab = null; showStatus('ไม่ได้เลือกแท็บ อัดเฉพาะไมค์'); }
+      if (tab) {
+        ac = new (window.AudioContext || window.webkitAudioContext)();
+        const dst = ac.createMediaStreamDestination();
+        ac.createMediaStreamSource(stream).connect(dst);
+        ac.createMediaStreamSource(tab).connect(dst);
+        out = dst.stream;
+      }
+    }
     const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported(t)) || '';
-    const mr = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 48000 } : undefined);
+    const mr = new MediaRecorder(out, mime ? { mimeType: mime, audioBitsPerSecond: 96000 } : undefined);
     const type = mr.mimeType || mime || 'audio/webm';
     const now = new Date();
     const r = { id: 'au' + now.getTime().toString(36), mid: mId, mime: type, at: now.toISOString(), status: 'rec', size: 0, dur: 0,
       name: baseName() + ' ' + now.toTimeString().slice(0, 5).replace(':', '.') + extOf(type) };
-    rec = { mr, stream, id: r.id, mid: mId, t0: Date.now(), acc: 0, paused: false, n: 0, r };
+    rec = { mr, stream, tab, ac, id: r.id, mid: mId, t0: Date.now(), acc: 0, paused: false, n: 0, r };
     await putRec(r);
     pend.push(r);
     if (!m.audio) m.audio = [];
@@ -114,6 +142,8 @@
         r.dur = elapsed(true); r.status = 'ready';
         await putRec(r).catch(() => {});
         stream.getTracks().forEach(t => t.stop());
+        if (tab) tab.getTracks().forEach(t => t.stop());
+        if (ac) ac.close().catch(() => {});
         clearInterval(rec && rec.timer);
         try { rec && rec.wake && rec.wake.release(); } catch (e) {}
         rec = null;
@@ -129,6 +159,15 @@
     rec.timer = setInterval(tick, 500); tick();
     render();
     $('#mAud').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  /** รายชื่อไมค์ (ชื่อจะขึ้นหลังอนุญาตไมค์แล้ว) · มีไมค์เดียว = ซ่อนช่องเลือก */
+  async function listMics() {
+    try {
+      const mics = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'communications');
+      const cur = LS.get('auMic', '');
+      $('#auMic').innerHTML = '<option value="">ไมค์หลักของเครื่อง</option>' + mics.filter(d => d.deviceId !== 'default').map((d, i) => `<option value="${esc(d.deviceId)}"${d.deviceId === cur ? ' selected' : ''}>${esc(d.label || 'ไมค์ ' + (i + 1))}</option>`).join('');
+      $('#auMicL').hidden = mics.filter(d => d.deviceId !== 'default').length < 2;
+    } catch (e) {}
   }
   function elapsed(final) {
     if (!rec) return 0;
@@ -207,7 +246,12 @@
 
   /** ใส่ไฟล์ที่อัปเสร็จเข้าบันทึก (บันทึกที่เปิดอยู่ หรือบันทึกอื่นถ้าปิดไปแล้ว) */
   function attach(mid, a) {
-    if (m && mId === mid) { if (!Array.isArray(m.audio)) m.audio = []; m.audio.push(a); render(); mDirty(true); return; }
+    if (m && mId === mid) {
+      if (!Array.isArray(m.audio)) m.audio = [];
+      m.audio.push(a); render(); mDirty(true);
+      if ($('#auAuto').checked) sendTibd(a, true).catch(err => showStatus('ส่งถอดเสียงไม่สำเร็จ: ' + err.message + ' · กด 🎧 ถอดเสียง ได้'));
+      return;
+    }
     const d = drafts()[mid];
     if (d) { d.data.audio = (d.data.audio || []).concat(a); const all = drafts(); all[mid] = d; LS.set('meetDrafts', all); }
     const o = items.find(x => x.id === mid);
@@ -254,16 +298,31 @@
       api('audio_rm', { id: a.id }).catch(err => showStatus('ย้ายไฟล์ไปถังขยะไม่สำเร็จ: ' + err.message));
     }
     if (act === 'tibd') {
-      if (!confirm('ส่งสำเนา "' + a.name + '" เข้าโฟลเดอร์ไฟล์เสียงประชุมของระบบถอดเสียง TIBD?\nจากนั้นสั่ง Claude ของ TIBD ให้ถอดไฟล์นี้ (ข้อมูลไม่ออกนอกระบบ ถอดด้วยโมเดลในเครื่อง)')) return;
+      if (!confirm('ส่งสำเนา "' + a.name + '" เข้าโฟลเดอร์ไฟล์เสียงประชุมของระบบถอดเสียง TIBD?\nคอมที่เปิดระบบถอดเสียงอัตโนมัติไว้จะถอดให้เอง (ข้อมูลไม่ออกนอกระบบ ถอดด้วยโมเดลในเครื่อง)')) return;
       b.disabled = true; b.textContent = '🎧 กำลังส่ง…';
-      try {
-        const r = await api('audio_tibd', { id: a.id, name: baseName() });
-        a.tibd = { id: r.copy.id, name: r.copy.name, at: new Date().toISOString() };
-        render(); mDirty(true);
-        copyText('ถอดเสียงไฟล์ "' + r.copy.name + '" ในโฟลเดอร์ไฟล์เสียงประชุม แล้วทำรายงานเข้า "1 รอยืนยัน"', '🎧 ส่งแล้ว · คัดลอกข้อความสั่ง Claude ของ TIBD ไว้ให้ วางได้เลย');
-      } catch (err) { b.disabled = false; b.textContent = '🎧 ถอดเสียง'; showStatus('ส่งไม่สำเร็จ: ' + err.message); }
+      try { await sendTibd(a); }
+      catch (err) { b.disabled = false; b.textContent = '🎧 ถอดเสียง'; showStatus('ส่งไม่สำเร็จ: ' + err.message); }
     }
   });
+  /** ส่งสำเนาเข้าโฟลเดอร์ไฟล์เสียงของระบบถอดเสียง TIBD → คอมที่รัน tibd-autotx ถอดให้เองแล้ววาง transcript ข้างกัน */
+  async function sendTibd(a, quiet) {
+    const r = await api('audio_tibd', { id: a.id, name: baseName() });
+    a.tibd = { id: r.copy.id, name: r.copy.name, at: new Date().toISOString() };
+    render(); mDirty(true);
+    if (quiet) toast('🎧 ส่งถอดเสียงแล้ว · รอ transcript ในโฟลเดอร์ transcipt รายงานการประชุม');
+    else copyText('ถอดเสียงไฟล์ "' + r.copy.name + '" ในโฟลเดอร์ไฟล์เสียงประชุม แล้วทำรายงานเข้า "1 รอยืนยัน"', '🎧 ส่งแล้ว · ถ้าคอมถอดเสียงไม่ได้เปิดอยู่ วางข้อความที่คัดลอกไว้สั่ง Claude ได้');
+  }
+
+  /* ---------- ตัวเลือกการอัด (จำไว้ในเครื่อง) ---------- */
+  const desktop = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && matchMedia('(pointer: fine)').matches;
+  $('#auTabL').hidden = !desktop;
+  $('#auTab').checked = LS.get('auTab', false);
+  $('#auAuto').checked = LS.get('auAuto', true);
+  $('#auTab').addEventListener('change', e => LS.set('auTab', e.target.checked));
+  $('#auAuto').addEventListener('change', e => LS.set('auAuto', e.target.checked));
+  $('#auMic').addEventListener('change', e => LS.set('auMic', e.target.value));
+  // อนุญาตไมค์ไว้แล้ว = โชว์รายชื่อไมค์ได้เลยโดยไม่ต้องเปิดไมค์
+  if (navigator.permissions) navigator.permissions.query({ name: 'microphone' }).then(s => { if (s.state === 'granted') listMics(); }).catch(() => {});
   window.addEventListener('online', () => pend.filter(p => p.status === 'ready' && !busy[p.id] && p.err).forEach(upload));
   // เปิดแอปกลับมา (เช่น เปิดเครื่องใหม่) → อัปที่ค้าง/ไม่สำเร็จต่อเอง
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine) pend.filter(p => p.status === 'ready' && !busy[p.id] && p.err).forEach(upload); });

@@ -1622,6 +1622,9 @@ dialog.full .m-wrap { flex: 1; min-height: 0; }
 .au-bar { display: block; height: 4px; border-radius: 4px; background: var(--accent-soft); overflow: hidden; }
 .au-bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
 .au-it .au-x { flex: none; padding: 4px 9px; }
+.au-opt { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: calc(13px * var(--fs, 1)); color: var(--muted); }
+.au-opt label { display: inline-flex; align-items: center; gap: 6px; }
+.au-opt select { max-width: 220px; font-size: calc(13px * var(--fs, 1)); }
 #mMic.on { background: #e5484d; color: #fff; border-color: #e5484d; animation: auBlink 1.2s infinite; }
 
 /* ---------- ปุ่มหัวหน้ามีชื่อ (v62) ---------- */
