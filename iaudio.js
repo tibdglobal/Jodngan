@@ -387,14 +387,19 @@
   window.mAudioBlob = async (a, onPct, alive = () => true) => {
     const hit = (await getRecs().catch(() => [])).find(r => r.status === 'kept' && r.drive === a.id);
     if (hit) { const L = await getParts(hit.id); if (L.length) return new Blob(L.sort((x, y) => x.n - y.n).map(x => x.blob), { type: a.mime || hit.mime }); }
-    const out = []; let off = 0, total = 1;
-    while (off < total) {
-      if (!alive()) return null;
-      const r = await api('audio_part', { id: a.id, offset: off }); total = r.total;
-      if (r.next <= off) break;
-      const bin = atob(r.data), u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k);
-      out.push(new Blob([u])); off = r.next; onPct && onPct(Math.round(off / total * 100));
-    }
+    // โหลดพร้อมกันทีละ 4 ท่อน (Apps Script ตอบท่อนละหลายวินาที โหลดทีละท่อนไฟล์ 40 นาทีใช้เกินนาที)
+    const out = [], STEP = 4 * 1024 * 1024, get = async k => {
+      for (let n = 0; ; n++) try {
+        const r = await api('audio_part', { id: a.id, offset: k * STEP });
+        const bin = atob(r.data), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        out[k] = new Blob([u]); return r.total;
+      } catch (e) { if (n >= 2 || !alive()) throw e; await new Promise(ok => setTimeout(ok, 1500)); }
+    };
+    let next = 0, done = 0, count = 1;
+    if (a.size) count = Math.ceil(a.size / STEP); else { count = Math.ceil(await get(0) / STEP); next = done = 1; }
+    let total = a.size || 0;
+    await Promise.all(Array.from({ length: Math.min(4, count) }, async () => { while (next < count && alive()) { const k = next++; total = await get(k); done++; onPct && onPct(Math.round(done / count * 100)); } }));
+    if (!alive() || done < count) return null;
     const id = 'dl' + a.id;
     try { for (let n = 0; n < out.length; n++) await putPart(id, n, out[n]); await putRec({ id, mid: '', status: 'kept', drive: a.id, keptAt: Date.now(), mime: a.mime, size: total }); } catch (e) { delRec(id).catch(() => {}); }
     return new Blob(out, { type: a.mime });
