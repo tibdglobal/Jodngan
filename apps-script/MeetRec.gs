@@ -41,11 +41,11 @@ function audioSet_(p) {
       while (k < 50 && dir.getFilesByName(st + ' (' + k + ')' + ext).hasNext()) k++;
       try { DriveApp.getFileById(c.id).setName(st + ' (' + k + ')' + ext); c.name = st + ' (' + k + ')' + ext; } catch (e) { c = audioToTibd_({ id: f.id, name: f.name }); }
     }
-    return { id: c.id, name: c.name, start: Number(f.start) || null };
+    return { id: c.id, name: c.name, size: DriveApp.getFileById(c.id).getSize(), start: Number(f.start) || null };
   });
   let name = stem;
   for (let i = 2; i < 50 && (dir.getFilesByName('ชุดเสียง ' + name + '.json').hasNext() || txFolder_().getFilesByName('ถอดเสียง ' + name + '.txt').hasNext()); i++) name = stem + ' (' + i + ')';
-  dir.createFile(Utilities.newBlob(JSON.stringify({ name: name, files: files.map(f => ({ name: f.name, start: f.start })) }), 'application/json', 'ชุดเสียง ' + name + '.json'));
+  dir.createFile(Utilities.newBlob(JSON.stringify({ name: name, files: files.map(f => ({ name: f.name, size: f.size, start: f.start })) }), 'application/json', 'ชุดเสียง ' + name + '.json'));
   return { name: name, at: new Date().toISOString(), files: files };
 }
 
