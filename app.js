@@ -115,6 +115,9 @@ function dueText(t) {
 }
 
 /* ---------- API ---------- */
+/** รายการว่างบอกได้ต่อเมื่อโหลดสำเร็จแล้วเท่านั้น ไม่งั้นเหมือนข้อมูลหาย */
+let got = 0;
+const emptyOr = html => got === 1 ? html : !cfg.key ? '<p class="empty">ยังไม่ได้เชื่อมเครื่องนี้ พิมพ์ "ลิงก์" ใน LINE แล้วเปิดลิงก์ที่ได้</p>' : got < 0 ? '<p class="empty">โหลดไม่ได้ ข้อมูลยังอยู่ครบ<br><button type="button" class="mini" onclick="document.getElementById(\'btnSync\').click()">ลองใหม่</button></p>' : '<p class="empty">กำลังโหลด…</p>';
 async function api(action, payload = {}) {
   if (!cfg.url || !cfg.key) throw new Error('ยังไม่ได้ตั้งค่าการเชื่อมต่อ');
   // ส่งเป็น text/plain เพื่อไม่ให้ติด CORS preflight ของ Apps Script
@@ -154,14 +157,14 @@ async function sync() {
   $('#btnSync').classList.add('spin');
   try {
     const { tasks: remote, quota } = await api('list');
-    tasks = remote;
+    tasks = remote; got = 1;
     LS.set('tasks', tasks);
     showStatus(justLinked ? '✅ เชื่อมเครื่องนี้แล้ว' : '');
     if (justLinked) { justLinked = false; setTimeout(() => showStatus(''), 4000); }
     showQuota(quota);
     render();
   } catch (e) {
-    showStatus('ดึงข้อมูลไม่สำเร็จ: ' + e.message);
+    showStatus('ดึงข้อมูลไม่สำเร็จ: ' + e.message); if (got !== 1) { got = -1; if (!tasks.length) render(); }
   } finally {
     $('#btnSync').classList.remove('spin');
   }
@@ -319,7 +322,7 @@ function render() {
   if (!view.length) {
     list.innerHTML = tasks.length
       ? '<p class="empty">ไม่มีงานในโปรเจ็คนี้</p>'
-      : '<p class="empty">ยังไม่มีงาน เริ่มพิมพ์ด้านบนได้เลย</p>';
+      : emptyOr('<p class="empty">ยังไม่มีงาน เริ่มพิมพ์ด้านบนได้เลย</p>');
     return;
   }
   for (const [name, cls, items] of groups) {

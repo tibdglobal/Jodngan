@@ -1,5 +1,5 @@
 /* เก็บไฟล์หน้าแอปไว้ในเครื่อง ให้เปิดเร็ว (ข้อมูลงานยังดึงจาก Google Sheet ทุกครั้ง) */
-const CACHE = 'jodngan-v126';
+const CACHE = 'jodngan-v127';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'vault.html', 'vault.js', 'bills.html', 'bills.js', 'inbox.html', 'notes.html', 'inbox.js', 'month.html', 'month.js', 'status.html', 'status.js', 'mcore.js', 'inote.js', 'mrec.js', 'iaudio.js', 'itx.js', 'meet.js', 'hub.js', 'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-180.png', 'logo-tibd.png'];
 
 self.addEventListener('install', e => {
@@ -30,11 +30,15 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  // ลองโหลดจากเน็ตก่อน (ได้เวอร์ชันล่าสุด) ถ้าไม่ได้ค่อยใช้ของในเครื่อง
-  e.respondWith(
-    // no-cache = ถามเซิร์ฟเวอร์ทุกครั้งว่าไฟล์เปลี่ยนไหม (กันได้ CSS/JS เก่าจากแคชของเบราว์เซอร์)
-    fetch(e.request.mode === 'navigate' ? e.request : new Request(e.request, { cache: 'no-cache' }))
-      .then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return res; })
-      .catch(() => caches.match(e.request))
-  );
+  // เน็ตก่อน (ถามทุกครั้งว่าไฟล์เปลี่ยนไหม) · ช้าเกิน 4 วิ หรือเซิร์ฟเวอร์พัง = ใช้ของในเครื่อง · เก็บเฉพาะคำตอบที่สำเร็จ
+  e.respondWith((async () => {
+    const c = await caches.open(CACHE), nav = e.request.mode === 'navigate';
+    const net = fetch(nav ? e.request : new Request(e.request, { cache: 'no-cache' })).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; });
+    net.catch(() => {});
+    const old = async () => (await c.match(e.request)) || c.match(e.request, { ignoreSearch: true });
+    try {
+      const r = await Promise.race([net, new Promise((_, no) => setTimeout(no, 4000, 'slow'))]);
+      return r.ok ? r : (await old()) || r;
+    } catch (x) { return (await old()) || net; }
+  })());
 });

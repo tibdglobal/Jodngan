@@ -5,7 +5,7 @@
  * อ่านจากข้อมูลที่เก็บในเครื่องของแต่ละหน้า (localStorage) · หน้างานดึงบิล/เงินมาเก็บไว้ให้ถ้าเครื่องนี้ยังไม่เคยเปิด */
 (() => {
   const get = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
-  const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+  const put = (k, v) => { const s = JSON.stringify(v); try { localStorage.setItem(k, s); return true; } catch (e) {} try { localStorage.removeItem('thumbCache'); localStorage.setItem(k, s); return true; } catch (e) { return false; } };   // เต็ม = ทิ้งรูปย่อ (โหลดใหม่ได้) แล้วลองอีกครั้ง
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const ymd = d => d.toLocaleDateString('sv-SE');
   const baht = n => '฿' + Number(n || 0).toLocaleString('th-TH', { maximumFractionDigits: 0 });
@@ -334,7 +334,7 @@
    * เน็ตกลับมา / เปิดหน้า / ก่อนดึงข้อมูลใหม่ → ส่งออกตามลำดับ (ดึงข้อมูลหลังส่งครบ จึงไม่ทับของที่จดไว้) */
   const QUEUE = /^(add|update|delete|money_save|money_delete|inbox_save|inbox_delete|owe_save|owe_delete|bill_save)$/;
   const outbox = () => get('hubOutbox', []);
-  const keyOf = b => b.action + ':' + ((b.task && b.task.id) || (b.item && b.item.id) || b.id || (b.docs && b.docs.map(d => d.id).join(',')) || Math.random());
+  const keyOf = b => b.action + (b.only ? '.' + b.only : '') + ':' + ((b.task && b.task.id) || (b.item && b.item.id) || b.id || (b.docs && b.docs.map(d => d.id).join(',')) || Math.random());
   function enqueue(url, b) {
     if (b.action === 'inbox_save' && b.item && !b.item.id) {   // ฝากใหม่ตอนออฟไลน์: ตั้ง id ในเครื่อง (หลังบ้านใช้ id นี้ต่อ)
       const t = String(b.item.text || '');
@@ -342,9 +342,12 @@
     }
     const q = outbox(), k = keyOf(b);
     const i = q.findIndex(x => x.k === k);
-    const rec = { k, url, body: b, at: Date.now() };
-    if (i > -1) q[i] = rec; else q.push(rec);   // แก้รายการเดิมซ้ำ = เก็บฉบับล่าสุด
-    put('hubOutbox', q); paint();
+    // งานส่งมาเฉพาะช่องที่แก้: แก้ซ้ำต้องรวมช่อง ไม่ใช่ทับ ไม่งั้นที่แก้ครั้งก่อนหาย
+    if (i > -1 && b.action === 'update' && b.task) b = { ...b, task: { ...q[i].body.task, ...b.task } };
+    const rec = { k, url, body: b, at: Date.now() + Math.random() };
+    if (i > -1) q[i] = rec; else q.push(rec);
+    if (!put('hubOutbox', q)) { lastErr = 'เครื่องเต็ม'; paint(); throw new Error('ที่เก็บในเครื่องเต็ม ยังไม่ได้บันทึก ต่อเน็ตแล้วลองใหม่'); }
+    paint();
     const echo = { ok: true, queued: true };
     if (b.task) echo.task = b.task;
     if (b.item) echo.item = b.item;
@@ -352,7 +355,7 @@
     if (b.docs) echo.docs = b.docs;
     return new Response(JSON.stringify(echo), { headers: { 'Content-Type': 'application/json' } });
   }
-  let flushing = null;
+  let flushing = null, again = 0;
   function flush() {
     if (flushing) return flushing;
     if (!outbox().length || !navigator.onLine) return Promise.resolve();
@@ -364,10 +367,16 @@
           let res;
           try { res = await realFetch(rec.url, { method: 'POST', body: JSON.stringify(rec.body), redirect: 'follow' }); }
           catch (e) { lastErr = 'ยังส่งไม่ได้'; break; }          // เน็ตยังไม่มา: เก็บไว้ลองรอบหน้า
-          let d = {}; try { d = await res.json(); } catch (e) {}
+          let d = null; try { d = await res.json(); } catch (e) {}
+          // ระบบยุ่งหรือตอบไม่ครบ = เก็บไว้ลองใหม่ ถือว่าส่งแล้วเฉพาะเมื่อหลังบ้านตอบ ok เท่านั้น
+          if (!d || typeof d.ok !== 'boolean' || (!d.ok && /ยุ่ง|ลองใหม่|ลองอีกครั้ง|lock|timed? ?out|too many|Service|temporar|server error/i.test(String(d.error || '')))) {
+            const t = outbox(), x = t.find(y => y.k === rec.k && y.at === rec.at);
+            if (x && (x.n = (x.n || 0) + 1) < 20) { put('hubOutbox', t); lastErr = 'ยังส่งไม่ได้'; clearTimeout(again); again = setTimeout(flush, Math.min(300, 15 * x.n) * 1000); break; }
+            d = { ok: false, error: (d && d.error) || 'หลังบ้านไม่ตอบ' };
+          }
           const q = outbox(); if (q.length && q[0].k === rec.k && q[0].at === rec.at) q.shift(); else { const j = q.findIndex(x => x.k === rec.k && x.at === rec.at); if (j > -1) q.splice(j, 1); }
           put('hubOutbox', q);
-          if (d.ok === false) { const f = get('hubOutboxFail', []); f.push({ body: rec.body, error: d.error, at: Date.now() }); put('hubOutboxFail', f.slice(-20)); lastErr = d.error || 'ส่งไม่สำเร็จ'; }
+          if (d.ok === false) { const f = get('hubOutboxFail', []); f.push({ url: rec.url, body: rec.body, error: d.error, at: Date.now() }); put('hubOutboxFail', f.slice(-20)); lastErr = d.error || 'ส่งไม่สำเร็จ'; }
           else { lastErr = ''; lastOk = Date.now(); put('hubLastSync', lastOk); }
         }
       } finally { inflight = Math.max(0, inflight - 1); flushing = null; paint(); }
@@ -376,12 +385,14 @@
     return flushing;
   }
   window.hubFlush = flush;
+  /** หน้าสถานะ: เอารายการที่ระบบไม่รับกลับมาส่งใหม่ */
+  window.hubResend = () => { const f = get('hubOutboxFail', []), q = outbox(); f.forEach(x => q.push({ k: keyOf(x.body), url: x.url || (get('cfg', {}) || {}).url, body: x.body, at: Date.now() + Math.random() })); if (put('hubOutbox', q)) put('hubOutboxFail', []); return flush(); };
   window.fetch = function (input, init) {
     if (!isApi(input)) return realFetch(input, init);
     let b = null; try { b = JSON.parse(init && init.body || 'null'); } catch (e) {}
     const url = String(input && input.url || input);
     const queueable = b && QUEUE.test(b.action || '');
-    if (queueable && (!navigator.onLine || outbox().length)) return Promise.resolve(enqueue(url, b));   // ออฟไลน์ / ยังมีของค้างส่ง = ต่อคิว (รักษาลำดับ)
+    if (queueable && (!navigator.onLine || outbox().length)) return new Promise(ok => ok(enqueue(url, b)));   // ออฟไลน์ / ยังมีของค้างส่ง = ต่อคิว (รักษาลำดับ)
     const go = () => {
       inflight++; paint();
       return realFetch(input, init).then(res => {
@@ -394,13 +405,27 @@
         lastErr = String(err && err.message || err); paint(); throw err;
       });
     };
-    return outbox().length && navigator.onLine ? flush().then(go) : go();   // ดึงข้อมูลหลังส่งของค้างครบ
+    const pull = b && /^(list|inbox_list|bills_list)$/.test(b.action || '');
+    if (outbox().length && navigator.onLine) return flush().then(() => { if (pull && outbox().length) throw new Error('ยังมีรายการรอส่ง ระบบจะลองใหม่ให้เอง'); return go(); });   // ของค้างยังไม่ออก = ไม่ดึงข้อมูลเก่ามาทับที่เพิ่งจด
+    return go();   // ดึงข้อมูลหลังส่งของค้างครบ
   };
   window.addEventListener('online', () => { paint(); flush(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') flush(); });
   setTimeout(flush, 1500);
   window.addEventListener('online', paint); window.addEventListener('offline', paint);
   setInterval(paint, 60000);
+
+  /* ---------- มีเวอร์ชันใหม่: บอกเฉยๆ ไม่โหลดเอง (อาจกำลังอัดเสียงหรือพิมพ์อยู่) ---------- */
+  if ('serviceWorker' in navigator) {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').then(r => document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') r.update().catch(() => {}); })).catch(() => {});
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!had || document.getElementById('hubNew')) return;
+      const b = document.createElement('button'); b.type = 'button'; b.id = 'hubNew'; b.className = 'hub-new'; b.textContent = 'มีเวอร์ชันใหม่ แตะเพื่อโหลด';
+      b.onclick = () => { if (window.mAudioBusy && mAudioBusy()) { b.textContent = 'กำลังอัดหรือส่งเสียงอยู่ เสร็จแล้วค่อยแตะ'; return; } location.reload(); };
+      document.body.appendChild(b);
+    });
+  }
   paint();
 
   /* ---------- ⚡ ปุ่มลัด (กดค้างไอคอนแอป) ?do=task|expense|snap|note ---------- */

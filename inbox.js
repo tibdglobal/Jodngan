@@ -105,6 +105,9 @@ function noteHtml(rest) {
   return out.join('').replace(/<p class="in-text">\s*<\/p>/g, '');
 }
 
+/** รายการว่างบอกได้ต่อเมื่อโหลดสำเร็จแล้วเท่านั้น ไม่งั้นเหมือนข้อมูลหาย */
+let got = 0;
+const emptyOr = html => got === 1 ? html : !cfg.key ? '<p class="empty">ยังไม่ได้เชื่อมเครื่องนี้ พิมพ์ "ลิงก์" ใน LINE แล้วเปิดลิงก์ที่ได้</p>' : got < 0 ? '<p class="empty">โหลดไม่ได้ ข้อมูลยังอยู่ครบ<br><button type="button" class="mini" onclick="document.getElementById(\'btnSync\').click()">ลองใหม่</button></p>' : '<p class="empty">กำลังโหลด…</p>';
 async function api(action, payload = {}) {
   const res = await fetch(cfg.url, { method: 'POST', body: JSON.stringify({ action, key: cfg.key, ...payload }), redirect: 'follow' });
   const data = await res.json();
@@ -130,8 +133,8 @@ function busyEnd() { $('#busy').hidden = true; }
 async function sync() {
   if (!cfg.key) { showStatus('ยังไม่ได้เชื่อมเครื่องนี้ กลับไปหน้าหลักแล้วเปิดลิงก์จาก LINE ก่อน'); return; }
   $('#btnSync').classList.add('spin');
-  try { items = (await api('inbox_list')).items; LS.set('inbox', items); mergePending(); showStatus(''); render(); flushDrafts(); setTimeout(ocrBackfill, 1500); }
-  catch (e) { showStatus('ดึงข้อมูลไม่สำเร็จ: ' + e.message); }
+  try { items = (await api('inbox_list')).items; got = 1; LS.set('inbox', items); mergePending(); showStatus(''); render(); flushDrafts(); setTimeout(ocrBackfill, 1500); }
+  catch (e) { showStatus('ดึงข้อมูลไม่สำเร็จ: ' + e.message); if (got !== 1) { got = -1; if (!items.length) render(); } }
   finally { $('#btnSync').classList.remove('spin'); }
 }
 
@@ -274,9 +277,9 @@ function render() {
   const list = pool.filter(o => kindOk(o) && (!tagF || tagsOf(o).includes(tagF)) && (!qq || [o.text, o.title, o.url, o.tags, o.ocr].join(' ').toLowerCase().includes(qq)))
     .sort((a, b) => (mode === 'book' ? (+isPin(b) - +isPin(a)) : 0) || (+!!isDue(b) - +!!isDue(a)) || recent(b).localeCompare(recent(a)));   // บันทึก: ปัก → ถึงวันดู → แก้ล่าสุด · ฝาก: ถึงวันดู → ใหม่สุด
   if (!pool.length) {
-    $('#iList').innerHTML = mode === 'book'
+    $('#iList').innerHTML = emptyOr(mode === 'book'
       ? `<div class="empty"><b>ยังไม่มีบันทึก</b>จดโน้ตด้านบน หรือกด 📋 เพื่อบันทึกประชุม/ดูงาน หรือทำการ์ดข้อมูล<br>ของในกล่องฝากที่อยากเก็บไว้นาน กด "📒 เก็บ" ได้</div>`
-      : `<div class="empty"><b>กล่องฝากว่างแล้ว</b>ส่งลิงก์ในแชท LINE หรือพิมพ์ "ฝาก ข้อความ" ก็เข้ามาที่นี่<br>รูปที่ไม่ใช่บิล แตะ "📌 เก็บไว้เฉยๆ" ในแชทได้</div>`;
+      : `<div class="empty"><b>กล่องฝากว่างแล้ว</b>ส่งลิงก์ในแชท LINE หรือพิมพ์ "ฝาก ข้อความ" ก็เข้ามาที่นี่<br>รูปที่ไม่ใช่บิล แตะ "📌 เก็บไว้เฉยๆ" ในแชทได้</div>`);
     return;
   }
   if (!list.length) { $('#iList').innerHTML = '<div class="empty small">ไม่เจอรายการที่ค้นหา</div>'; return; }

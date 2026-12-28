@@ -431,11 +431,12 @@ function audioToTibd_(p) {
   const dest = props.getProperty('MEET_AUDIO_ID');
   if (!dest) throw new Error('ยังไม่ได้ตั้งโฟลเดอร์ไฟล์เสียงของระบบถอดเสียง');
   const src = DriveApp.getFileById(String(p.id || ''));
+  if (!txIn_(src, audioFolder_().getId()) && !txIn_(src, dest)) throw new Error('ไม่ใช่ไฟล์เสียงประชุม');   // กุญแจแอปต้องคัดลอกไฟล์อื่นใน Drive ไม่ได้
   const ext = (src.getName().match(/\.[a-z0-9]{2,5}$/i) || [''])[0];
   const stem = audioName_(p.name).replace(/\.(webm|m4a|mp3|wav|ogg|opus|aac|flac|mp4|mov|mkv|amr|3gp|wma)$/i, ''), dir = DriveApp.getFolderById(dest);
   // ชื่อต้องไม่ซ้ำ ไม่งั้นผลถอดของสองประชุมปนกัน
   let name = stem + ext;
-  for (let i = 2; i < 50 && dir.getFilesByName(name).hasNext(); i++) name = stem + ' (' + i + ')' + ext;
+  for (let i = 2; i < 50 && (dir.getFilesByName(name).hasNext() || txFolder_().getFilesByName('ถอดเสียง ' + name.slice(0, name.length - ext.length) + '.txt').hasNext()); i++) name = stem + ' (' + i + ')' + ext;
   const c = src.makeCopy(name, dir);
   return { id: c.getId(), name: c.getName(), url: c.getUrl() };
 }

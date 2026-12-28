@@ -48,6 +48,10 @@
   const UNIT = '(?:บาท|เปอร์เซ็นต์|เปอร์เซนต์|กิโล|กรัม|ลิตร|มิลลิ|ตัน|ชิ้น|กล่อง|วัน|เดือน|ปี|ดอลลาร์|ยูโร|องศา|ไร่)';
   const NUM = new RegExp(`\\d|${NUMW}{2,}|${NUMW}\\s?${UNIT}|\\b(?:eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|percent)\\b`, 'i');
   /** จุดที่ควรฟังซ้ำ: loop = เสียงวน · num = มีตัวเลข · lost = ฟังไม่ออก · lang = ไม่แน่ใจว่าพูดภาษาอะไร · diff = สองโมเดลได้ยินคนละเรื่อง (l.q) · '' = ปกติ หรือตัวเลขที่สองโมเดลตรงกัน (l.same) */
+  const NEG = /ไม่|ห้าม|ยกเลิก|เลิก|งด/;
+  /** ความสำคัญของจุดที่ต้องฟัง (มาก = ฟังก่อน): สิ่งที่ฟังผิดแล้วความหมายกลับ ตัวเลขผิด หรือข้อความหาย มาก่อน */
+  const weight = (l, held) => { const f = flag(l); return !f ? 0 : ({ lost: 50, num: 45, lang: 40, diff: 38, odd: 30, loop: 25, fast: 22, word: 15 }[f] || 10) + (held ? 40 : 0) + (f !== 'lost' && NUM.test(l.x) ? 12 : 0) + (NEG.test(l.x) ? 8 : 0); };
+  const top = (lines, n, held) => lines.map((l, i) => ({ i, w: weight(l, held && held(l)) })).filter(x => x.w).sort((a, b) => b.w - a.w || a.i - b.i).slice(0, n || 15).map(x => x.i);
   const flag = l => l.ok ? '' : l.loop ? 'loop' : /\[ฟังไม่ออก\]/.test(l.x) ? 'lost' : l.q ? l.q : NUM.test(l.x) && !l.same ? 'num' : '';
 
   /** ชื่อคนที่อาจถอดผิด: คำหลังคำนำหน้าชื่อ คล้ายชื่อเล่นที่รู้จักแต่ไม่ตรง ต่างกันตัวอักษรเดียว → [{a, b}] แค่เสนอ ไม่แก้เอง */
@@ -109,7 +113,7 @@
     const n = note || {}, o = opt || {}, w = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(n.when || ''), txt = a => (a || []).filter(x => x && String(x.t || '').trim());
     const verify = [], V = (item, field, text, at, kind) => verify.push({ item, at: at || '', kind: kind || '', field, text: text || '', checked: false });
     const end = w && w[4] && o.dur ? (+w[4] * 60 + +w[5] + Math.ceil(o.dur / 60)) % 1440 : null;
-    const agenda = (n.sections || []).map(s => ({ topic: (s.name || '').trim(), summary: [...(s.rows || []).filter(r => r.k || r.v).map(r => `${r.k || ''}${r.k && r.v ? ': ' : ''}${r.v || ''}${r.u ? ' ' + r.u : ''}`), (s.notes || '').trim()].filter(Boolean).join('\n') })).filter(s => s.topic || s.summary);
+    const agenda = (n.sections || []).filter(s => !s.brk).map(s => ({ topic: (s.name || '').trim(), summary: [s.who ? 'ผู้นำเสนอ: ' + s.who : '', ...(s.rows || []).filter(r => r.k || r.v).map(r => `${r.k || ''}${r.k && r.v ? ': ' : ''}${r.v || ''}${r.u ? ' ' + r.u : ''}`), (s.notes || '').trim()].filter(Boolean).join('\n') })).filter(s => s.topic || s.summary);
     const decs = txt(n.decs), asks = txt(n.asks), todos = txt(n.todos);
     if (!agenda.length) agenda.push({ topic: n.title || 'เรื่องที่ประชุม', summary: '' });
     if (asks.length) agenda.push({ topic: 'ประเด็นที่ยังค้าง', summary: asks.map(x => '- ' + x.t.trim()).join('\n') });
@@ -117,15 +121,22 @@
     if (decs.length) agenda.push({ topic: 'ข้อตกลงของที่ประชุม', summary: `ที่ประชุมตกลงกัน ${decs.length} ข้อ`, decision: decs.map(x => '- ' + x.t.trim()).join('\n') });
     const out = agenda.map((a, i) => ({ no: i + 1, topic: a.topic || `เรื่องที่ ${i + 1}`, summary: a.summary || 'ยังไม่ได้สรุป', decision: a.decision || 'ยังไม่มีมติ' }));
     out.forEach(a => { if (a.summary === 'ยังไม่ได้สรุป') V(`วาระที่ ${a.no} ยังไม่มีสรุป`, `agenda.${a.no}.summary`, a.summary); });
-    const actions = todos.map((x, i) => ({ no: i + 1, task: x.t.trim(), owner: x.who || '', team: '', status: 'อยู่ระหว่างดำเนินการ', due: /^\d{4}-\d{2}-\d{2}$/.test(x.due || '') ? x.due : '' }));
+    const actions = todos.map((x, i) => ({ no: i + 1, task: x.t.trim(), owner: x.who || '', team: '', status: x.done ? 'เสร็จแล้ว' : 'อยู่ระหว่างดำเนินการ', due: /^\d{4}-\d{2}-\d{2}$/.test(x.due || '') ? x.due : '', ref: x.at != null ? hms(x.at) : '' }));
     todos.forEach((x, i) => { if (!x.who) V(`งานข้อ ${i + 1} ยังไม่มีผู้รับผิดชอบ`, `actions.${i + 1}.owner`, '', x.at != null ? hms(x.at) : ''); });
-    const num = (x, field, val) => { if (x.at != null && NUM.test(x.t)) { const t = x.t.trim(); V(`ตัวเลขจากเสียง: ${t.slice(0, 80)}`, field, val.split(t).length === 2 ? t : '', hms(x.at), 'ตัวเลข'); } };   // มาจากเสียงและมีตัวเลข = ต้องฟังยืนยัน
-    todos.forEach((x, i) => num(x, `actions.${i + 1}.task`, actions[i].task));
-    decs.forEach(x => num(x, `agenda.${out.length}.decision`, out[out.length - 1].decision));
+    /* บรรทัดที่มาจากเสียงและผิดแล้วเสียหาย = ต้องฟังยืนยัน: ตัวเลข · ได้/ไม่ได้ · ฟังไม่ออก · จุดที่ยังไม่ได้ตรวจตอนเก็บ */
+    const risk = (x, field, val, dec) => {
+      if (x.at == null) return;
+      const t = x.t.trim(), why = [/\[(?:ฟังไม่ออก|ไม่ชัด)/.test(t) && 'ฟังไม่ออก', x.f && x.f !== 'num' && x.f !== 'lost' && 'ผลถอดไม่แน่นอน', NUM.test(t) && 'ตัวเลขจากเสียง', (NEG.test(t) || (dec && /ได้/.test(t))) && 'ได้หรือไม่ได้'].filter(Boolean);
+      if (why.length) V(`${why.join(' และ ')}: ${t.slice(0, 80)}`, field, val.split(t).length === 2 ? t : '', hms(x.at), NUM.test(t) ? 'ตัวเลข' : '');
+    };
+    todos.forEach((x, i) => risk(x, `actions.${i + 1}.task`, actions[i].task));
+    decs.forEach(x => risk(x, `agenda.${out.length}.decision`, out[out.length - 1].decision, true));
+    const ask = out.length - (decs.length ? 1 : 0); asks.forEach(x => risk(x, `agenda.${ask}.summary`, out[ask - 1].summary));
+    if (o.guessStart && w && w[4]) V('เวลาเริ่มประชุมเดาจากเวลาที่สร้างบันทึก', 'start_time', `${w[4]}.${w[5]}`);
     const name = n.title || '';
     return { template: 'tibd', org: 'บริษัท ทีไอบีดี จำกัด (TIBD Co., Ltd.)', meeting_name: name, short_title: name.slice(0, 40), doc_title: 'รายงานการประชุม ' + name.slice(0, 40),
       meeting_date: w ? `${w[3]}/${w[2]}/${w[1]}` : '', start_time: w && w[4] ? `${w[4]}.${w[5]}` : '', end_time: end === null ? '' : `${pad(Math.floor(end / 60))}.${pad(end % 60)}`,
-      location: n.place || '', attendees: (n.people || []).length ? [{ side: 'ผู้เข้าร่วม', people: n.people.join(', ') }] : [], objectives: [], agenda: out, actions, verify_items: verify,
+      location: n.place || '', attendees: (n.people || []).length ? [{ side: 'ผู้เข้าร่วม', people: n.people.join(', ') }] : [], objectives: [], agenda: out, actions, verify_items: verify, audio_duration: o.dur ? hms(o.dur) : '',
       notes: [!(n.people || []).length && 'รายชื่อผู้เข้าร่วมประชุม', !n.place && 'สถานที่หรือช่องทางประชุม', 'วัตถุประสงค์ของการประชุม'].filter(Boolean),
       source_note: o.audio ? 'จัดทำจากข้อความที่คนเลือกจากผลถอดเสียงอัตโนมัติและบันทึกในแอปจดงาน ไม่ใช้ AI เรียบเรียง' : 'จัดทำจากบันทึกในแอปจดงาน ไม่ใช้ AI เรียบเรียง', recorder: o.by || '', next_meeting: '' };
   }
@@ -137,6 +148,6 @@
   /** หมุดที่กดบนแต่ละเครื่อง → เวลากลาง เรียงตามเวลา */
   const midMarks = (tracks, marksOf) => tracks.flatMap((t, i) => (marksOf[i] || []).map(k => ({ t: toMid(t.segs, k.t), k: k.k }))).sort((a, b) => a.t - b.t);
 
-  const API = { toFile, toMid, midMarks, hms, short, parse, format, unloopText, unloop, flag, nameHints, applyFixes, okFix, guessFix, lineAt, markLines, MARK, meter, draft };
+  const API = { toFile, toMid, midMarks, hms, short, parse, format, unloopText, unloop, flag, nameHints, applyFixes, okFix, guessFix, lineAt, markLines, MARK, meter, draft, weight, top };
   if (typeof module === 'object' && module.exports) module.exports = API; else root.MREC = API;
 })(typeof self !== 'undefined' ? self : this);

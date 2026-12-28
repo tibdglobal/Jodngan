@@ -6,7 +6,7 @@
  * - ส่งสรุปงานตอนเช้า + เตือนตามเวลา ผ่าน LINE (รวมหลายงานเป็นข้อความเดียวเพื่อประหยัดโควตา)
  */
 
-const BACKEND_VER = 80;   // เพิ่มทุกครั้งที่ deploy (โชว์ในหน้าสถานะระบบ)
+const BACKEND_VER = 81;   // เพิ่มทุกครั้งที่ deploy (โชว์ในหน้าสถานะระบบ)
 const SHEET_NAME = 'Tasks';
 // 'project' อยู่ท้ายสุด เพื่อให้ Sheet เดิมใช้ต่อได้โดยข้อมูลไม่เลื่อนคอลัมน์
 // 'source' = คีย์นัดหมายจาก Google Calendar (กันดึงซ้ำ)
@@ -193,6 +193,7 @@ function doPost(e) {
       case 'audio_part':  return json_({ ok: true, ...audioPart_(body) });
       case 'audio_tx_save': return json_({ ok: true, ...audioTxSave_(body) });
       case 'tx_fixes':    return json_({ ok: true, ...txFixes_(body) });
+      case 'meet_handoff': return json_({ ok: true, ...meetHandoff_(body) });   // ✍️ ชุดข้อมูลให้ Claude เขียนรายงาน
       case 'meet_names':  return json_({ ok: true, people: meetLists_().people });   // ชื่อคนในคลัง ใช้ชี้ชื่อที่อาจถอดผิด
       case 'audio_rm':    return json_({ ok: true, removed: audioRemove_(body.id) });
       case 'bill_snap': case 'bill_upload': body.__pre = preRead_(body, () => billInbox_(), billCatList_()); break;
@@ -359,12 +360,12 @@ function handleLine_(events) {
     if (/^(สรุปเดือน|ภาพรวม|สรุปเดือนนี้|📊)$/.test(text)) return reply_(ev.replyToken, monthOverviewText_());
     if (/^(ฝาก|กล่องฝาก|โน้ต|📌)$/.test(text)) return reply_(ev.replyToken, inboxSummaryText_());
     if (/^(รอจัด|รูป|รูปรอจัด)$/.test(text)) return billNextPending_(ev.replyToken, '');
-    if (/^เบิก\s+/.test(text)) {
+    if (/^เบิก\s+/.test(text)) return withLock_(LockService.getScriptLock(), ev.replyToken, () => {
       const b = billFromChat_(text.replace(/^เบิก\s+/, ''));
       return reply_(ev.replyToken, b
         ? '🧾 จดแล้ว ฿' + Number(b.amount).toLocaleString('en-US') + ' ' + b.desc + (b.project ? ' [' + b.project + ']' : '') + '\nแนบใบเสร็จ/ใบกำกับภาษีได้ในแอป หน้า 🧾'
         : 'พิมพ์แบบนี้: เบิก 350 ค่าแท็กซี่');
-    }
+    });
     if (/^(วันนี้|งาน|งานวันนี้)$/.test(text)) {
       return reply_(ev.replyToken, buildToday_(readAll_()) || 'วันนี้ไม่มีงาน 🎉');
     }
@@ -402,12 +403,12 @@ function morningSummary() {
   const warn = q && q.limit && q.used >= q.limit * 0.8 ? quotaText_(q) : '';   // ใกล้เต็ม = เติมไว้ท้ายสรุป ไม่ส่งแยก
   let bills = '', meet = '';
   try { bills = billLine_(); } catch (e) {}
-  try { meetSync_(true); meet = meetLine_(); } catch (e) {}
+  try { const lk = LockService.getScriptLock(); if (lk.tryLock(20000)) { try { meetSync_(true); } finally { lk.releaseLock(); } } meet = meetLine_(); } catch (e) { logErr_('meetSync', e); }
   let inbox = '';
   try { inbox = inboxDueLine_(); } catch (e) {}
   const msg = [buildToday_(tasks), pre.text, meet, bills, inbox, warn].filter(Boolean).join('\n\n');
   if (!msg) return;
-  push_(msg);
+  if (!push_(msg)) return;
   const sh = sheet_(), col = HEADERS.indexOf('prenoted') + 1;
   pre.marks.forEach(m => { const r = findRow_(m.id); if (r) sh.getRange(r, col).setValue(m.prenoted); });
 }
@@ -470,24 +471,19 @@ function checkReminders() {
       return pre >= from && pre <= to && (t.date + ' ' + t.time) > nowS;   // ถึงรอบเตือนก่อน แต่ยังไม่ถึงเวลางาน
     }).sort(byWhen_);
     if (early.length) {
-      push_('🔔 ใกล้ถึงเวลา\n' + early.map(t => '• ' + t.time + ' ' + (t.star ? '⭐ ' : '') + t.title + ' (อีก ~' + earlyTh_(t) + ')' + tag_(t)).join('\n'));
+      const sent = push_('🔔 ใกล้ถึงเวลา\n' + early.map(t => '• ' + t.time + ' ' + (t.star ? '⭐ ' : '') + t.title + ' (อีก ~' + earlyTh_(t) + ')' + tag_(t)).join('\n'));
       const shE = sheet_(), colE = HEADERS.indexOf('earlynoted') + 1;
-      early.forEach(t => { const r = findRow_(t.id); if (r) shE.getRange(r, colE).setValue('1'); });
+      if (sent) early.forEach(t => { const r = findRow_(t.id); if (r) shE.getRange(r, colE).setValue('1'); });
+    }
+    // เตือนตรงเวลามาก่อนงานเบื้องหลังเสมอ · ส่งไม่ผ่าน = รอบหน้าลองใหม่ (ภายใน 1 ชม.)
+    if (due.length && push_('⏰ เตือน\n' + due.map(t => '• ' + t.time + ' ' + (t.star ? '⭐ ' : '') + t.title + tag_(t)).join('\n'))) {
+      const sh = sheet_(), col = HEADERS.indexOf('notified') + 1;
+      due.forEach(t => { const r = findRow_(t.id); if (r) sh.getRange(r, col).setValue('1'); });
     }
     try { meetSync_(false); } catch (e) { console.warn('meetSync: ' + e); }   // งานจากคลังประชุม (ทุก 1 ชม.)
     try { weeklySummary_(false); } catch (e) { console.warn('weekly: ' + e); }   // 📊 สรุปสัปดาห์ ศุกร์ 17:00
     try { weeklyBackup_(); } catch (e) { console.warn('backup: ' + e); }        // 💾 สำรองชีตทุกวันอาทิตย์
     try { if (typeof mailTasks_ === 'function') mailTasks_(); } catch (e) { console.warn('mail: ' + e); }   // ✉️ งานจากอีเมลที่ติดป้าย จดงาน
-    if (!due.length) return;
-
-    push_('⏰ เตือน\n' + due.map(t => '• ' + t.time + ' ' + (t.star ? '⭐ ' : '') + t.title + tag_(t)).join('\n'));
-
-    const sh = sheet_();
-    const col = HEADERS.indexOf('notified') + 1;
-    due.forEach(t => {
-      const r = findRow_(t.id);
-      if (r) sh.getRange(r, col).setValue('1');
-    });
   } finally {
     lock.releaseLock();
   }
@@ -730,7 +726,8 @@ function importEvents_(events, skip, project) {
     added.push(t);
   });
   if (skip.length) {
-    const keep = skipped_().concat(skip).slice(-300);   // เก็บแค่ 300 รายการล่าสุด
+    const keep = skipped_().concat(skip).slice(-300);
+    while (keep.length > 1 && JSON.stringify(keep).length > 8000) keep.shift();   // Script Property หนึ่งช่องเก็บได้ 9 KB
     props.setProperty('SKIPPED_EVENTS', JSON.stringify(keep));
   }
   return added;
@@ -996,15 +993,18 @@ function line_(path, payload) {
     payload: JSON.stringify(payload),
     muteHttpExceptions: true,
   });
-  if (res.getResponseCode() !== 200) console.error('LINE ' + path + ': ' + res.getContentText());
+  const ok = res.getResponseCode() === 200;
+  if (!ok) logErr_('LINE ' + path, res.getResponseCode() + ' ' + res.getContentText().slice(0, 200));   // เห็นในหน้าสถานะระบบ
+  return ok;
 }
 
 /** push = นับโควตา */
 function push_(text) {
   const to = props.getProperty('LINE_USER_ID');
-  if (!to) { console.warn('ยังไม่มี LINE_USER_ID (ให้ทักแชท OA ก่อน)'); return; }
-  line_('push', { to: to, messages: [{ type: 'text', text: String(text).slice(0, 4900) }] });
+  if (!to) { console.warn('ยังไม่มี LINE_USER_ID (ให้ทักแชท OA ก่อน)'); return false; }
+  const ok = line_('push', { to: to, messages: [{ type: 'text', text: String(text).slice(0, 4900) }] });
   CacheService.getScriptCache().remove('quota');   // ให้ตัวนับโควตาอัปเดต
+  return ok;   // ส่งไม่ผ่าน = ผู้เรียกต้องไม่จดว่าแจ้งแล้ว
 }
 
 /** reply = ไม่นับโควตา (ส่งได้หลายข้อความในครั้งเดียว สูงสุด 5) */

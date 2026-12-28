@@ -633,6 +633,7 @@ function knownPeople() {
     if (o.kind === 'meet') ((o.data || {}).people || []).forEach(p => { c[p] = (c[p] || 0) + 1; });
     if (o.kind === 'card' && (o.data || {}).tpl === 'contact' && o.data.title) c[o.data.title] = (c[o.data.title] || 0) + 1;
   });
+  LS.get('txPeople', []).forEach(p => { if (typeof p === 'string' && p) c[p] = c[p] || 0.5; });   // ชื่อจากคลังรายงาน ต่อท้ายคนที่เจอบ่อย
   return Object.keys(c).sort((a, b) => c[b] - c[a]);
 }
 function mRenderPeople() {
@@ -805,6 +806,8 @@ function mRenderSum() {
   const has = !!(m.summary || '').trim();
   $('#mSum').value = m.summary || '';
   $('#mSum').hidden = !has; $('#mSumCopy').hidden = !has; $('#mSumHint').hidden = has;
+  $('#mSumGo').hidden = mFromTx();   // มีเสียงหรือผลถอด = ไม่มีทางส่งให้ AI ภายนอกจากปุ่มนี้
+  if (mFromTx() && !has) $('#mSumHint').textContent = 'บันทึกนี้มีเสียงประชุม จึงไม่ส่งให้ AI สรุป ใช้ร่างรายงานด้านล่างแทน';
   $('#mSumGo').textContent = has ? '🔄 สรุปใหม่' : '✨ สรุปให้';
 }
 $('#mSum').addEventListener('input', e => { m.summary = e.target.value; mDirty(); });
@@ -855,6 +858,8 @@ function mRenderArc() {
   const a = m.arc || {}, d = a.minute;
   $('#mArcSend').hidden = !d;
   $('#mArcSend').textContent = a.fileId ? '📤 ส่งฉบับแก้ทับ' : '📤 ส่งเข้าคลัง';
+  $('#mArcGo').hidden = mFromTx();
+  if (window.mArcExtra) mArcExtra();
   $('#mArcGo').textContent = d ? '🔄 ทำร่างใหม่' : '🏢 ทำร่างรายงาน';
   $('#mArcLink').hidden = !a.confirmUrl; if (a.confirmUrl) $('#mArcLink').href = a.confirmUrl;
   $('#mArcHint').hidden = !!d;
@@ -877,21 +882,25 @@ $('#mArcGo').addEventListener('click', async () => {
   const b = $('#mArcGo'); b.disabled = true; b.textContent = '🏢 AI กำลังเรียบเรียง…';
   try {
     const r = await api('meet_draft', { text: raw, date: (m.when || '').slice(0, 10), time: (m.when || '').slice(11, 16) });
-    m.arc = Object.assign({}, m.arc || {}, { minute: r.minute });
+    m.arc = Object.assign({}, m.arc || {}, { minute: r.minute, rule: 0 });
     mRenderArc(); mDirty(true);
     $('#mArcPrev').scrollIntoView({ block: 'start', behavior: 'smooth' });
   } catch (err) { showStatus('ทำร่างไม่สำเร็จ: ' + err.message); }
   finally { b.disabled = false; mRenderArc(); }
 });
 $('#mArcSend').addEventListener('click', async () => {
-  const a = m.arc || {};
+  let a = m.arc || {};
   if (!a.minute) return;
+  if (!String(m.title || '').trim()) { showStatus('ตั้งชื่อการประชุมก่อนส่ง'); $('#mTitle').scrollIntoView({ block: 'center' }); $('#mTitle').focus(); return; }
+  if (a.rule || !a.minute.meeting_name) { if (a.rule && window.mRuleDraft) mRuleDraft(); else a.minute.meeting_name = m.title.trim(); a = m.arc; }   // ร่างแบบไม่ใช้ AI ทำใหม่จากบันทึกล่าสุดทุกครั้งที่ส่ง
+  if (a.hand && !a.fileId && !confirm('ขอให้ Claude เขียนรายงานของประชุมนี้ไว้แล้ว ส่งร่างนี้ด้วยจะมีสองฉบับในคลัง ส่งต่อไหม?')) return;
   const b = $('#mArcSend'); b.disabled = true; b.textContent = '📤 กำลังส่ง…';
   try {
     const key = (m.when || '').slice(0, 10).replace(/-/g, '') + '-' + mId.slice(-6);
-    const r = await api('meet_send', { minute: a.minute, fileId: a.fileId || '', name: key });
-    m.arc = Object.assign({}, a, { fileId: r.fileId, name: r.name, sentAt: Date.now(), confirmUrl: r.confirmUrl });
+    const r = await api('meet_send', { minute: a.minute, fileId: a.fileId || '', seen: a.seen || 0, name: key });
+    m.arc = Object.assign({}, a, { fileId: r.fileId, seen: r.seen || 0, name: r.name, sentAt: Date.now(), confirmUrl: r.confirmUrl });
     mRenderArc(); mDirty(true);
+    showStatus('');
     toast(r.updated ? '📤 ส่งฉบับแก้ทับแล้ว' : '📤 ส่งเข้า "1 รอยืนยัน" แล้ว เปิดหน้ายืนยันในคลังเพื่อตรวจและกดยืนยัน');
   } catch (err) { showStatus('ส่งไม่สำเร็จ: ' + err.message); }
   finally { b.disabled = false; mRenderArc(); }
@@ -997,7 +1006,7 @@ function mAdopt(d) {
   if (n) { mRenderAll(); if (window.mAudioRender) mAudioRender(); toast('อีกเครื่องแก้บันทึกนี้ไว้ รวมให้แล้ว'); }
 }
 /** กติกา: ผลถอดเสียงประชุมห้ามส่งให้ AI ภายนอก */
-const mFromTx = () => ['todos', 'decs', 'asks'].some(k => (m[k] || []).some(x => x.src !== undefined && x.a));
+const mFromTx = () => (m.audio || []).length > 0 || ['todos', 'decs', 'asks'].some(k => (m[k] || []).some(x => x.src !== undefined && x.a));
 async function mClose() {
   if (window.mAudioBusy && mAudioBusy() && !confirm('กำลังอัดเสียงอยู่ ออกจากบันทึกแล้วจะหยุดอัด (เสียงที่อัดแล้วเก็บไว้ครบ) ออกเลยไหม?')) return;
   if ($('#mDlg').open) $('#mDlg').close();

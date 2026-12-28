@@ -453,7 +453,7 @@
     try { for (let n = 0; n < out.length; n++) await putPart(id, n, out[n]); await putRec({ id, mid: '', status: 'kept', drive: a.id, keptAt: Date.now(), mime: a.mime, size: total }); } catch (e) { delRec(id).catch(() => {}); }
     return new Blob(out, { type: a.mime });
   };
-  window.mAudioRender = () => render();
+  window.mAudioRender = () => { render(); mRenderSum(); mRenderArc(); };
 
   /* ---------- ตัวเลือกการอัด (จำไว้ในเครื่อง) ---------- */
   const desktop = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && matchMedia('(pointer: fine)').matches;

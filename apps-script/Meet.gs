@@ -210,22 +210,30 @@ function meetSync_(force) {
   const last = Number(props.getProperty('MEET_SYNC_AT') || 0);
   if (!force && Date.now() - last < 60 * 60000) return null;
   props.setProperty('MEET_SYNC_AT', String(Date.now()));
+  const wait = meetRetry_();
   const r = meetTasks_(true);
+  const pins = meetPins_(), next = {};   // กำหนดและข้อความล่าสุดที่คลังเคยบอก {id: 'due|รหัสข้อความ'}
   const local = {};
   readAll_().filter(t => /^meet:/.test(t.id)).forEach(t => { local[t.id] = t; });
   let added = 0, updated = 0;
   r.tasks.forEach(t => {
     const id = 'meet:' + t.meetingId + ':' + t.index;
-    const cur = local[id];
+    const cur = local[id], due = t.due && t.due !== 'none' ? t.due : '', mark = due + '|' + meetHash_(t.task), was = pins[id];
+    if (t.open && (cur || was || (t.scope === 'me' && due))) next[id] = mark;
     if (!cur) {
-      if (t.open && t.scope === 'me' && t.due && t.due !== 'none') { meetPin_(t); added++; }
+      if (t.open && t.scope === 'me' && due && was !== mark) { meetPin_(t); added++; }   // เคยปักแล้วลบเอง = ไม่ปักซ้ำ เว้นแต่คลังเปลี่ยนกำหนดหรือข้อความ
       return;
     }
+    if (wait[id] !== undefined) { if (was) next[id] = was; return; }   // ติ๊กไว้แต่คลังยังไม่รับ อย่าดึงค่าเก่ากลับ
     const want = { id: id };
     if ((cur.done === '1') !== !t.open) want.done = !t.open;
-    if (t.due && t.due !== 'none' && cur.date !== t.due) want.date = t.due;
+    if (was && was !== mark) {   // คลังเปลี่ยนจริง ค่อยตามคลัง · เลื่อนวันเองในแอป = ไม่ดึงกลับ
+      if (due && was.split('|')[0] !== due) want.date = due;
+      if (was.split('|')[1] !== meetHash_(t.task)) want.title = String(t.task || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    }
     if (Object.keys(want).length > 1) { updateTask_(want); updated++; }
   });
+  props.setProperty('MEET_PINS', JSON.stringify(next).length < 8500 ? JSON.stringify(next) : JSON.stringify(Object.fromEntries(Object.entries(next).slice(-90))));
   return { added: added, updated: updated, total: r.tasks.filter(t => t.open).length };
 }
 
@@ -233,7 +241,41 @@ function meetSync_(force) {
 function meetOnLocalDone_(id, done) {
   const m = String(id).match(/^meet:(.+):(\d+)$/);
   if (!m || !meetCfg_().on) return;
-  try { meetSetStatus_(m[1], Number(m[2]), done ? 'done' : 'doing', true); } catch (e) { console.warn('meet sync: ' + e); }
+  try { meetSetStatus_(m[1], Number(m[2]), done ? 'done' : 'doing', true); } catch (e) {   // เขียนคลังไม่ได้ตอนนี้: จดไว้ลองใหม่ ไม่งั้นรอบซิงก์จะเอาเครื่องหมายเสร็จออก
+    logErr_('meet sync', e);
+    let w = {}; try { w = JSON.parse(props.getProperty('MEET_WAIT') || '{}'); } catch (x) {}
+    w[id] = done ? 1 : 0; props.setProperty('MEET_WAIT', JSON.stringify(Object.fromEntries(Object.entries(w).slice(-40))));
+  }
+}
+function meetRetry_() {
+  let w = {}; try { w = JSON.parse(props.getProperty('MEET_WAIT') || '{}'); } catch (e) {}
+  const ids = Object.keys(w); if (!ids.length) return w;
+  ids.forEach(id => {
+    const m = id.match(/^meet:(.+):(\d+)$/);
+    try { if (m) meetSetStatus_(m[1], Number(m[2]), w[id] ? 'done' : 'doing', true); delete w[id]; }
+    catch (e) { if (/ไม่พบงาน|ไม่ได้ระบุคุณ/.test(e.message)) delete w[id]; }   // งานหายไปจากคลังแล้ว = เลิกลอง
+  });
+  props.setProperty('MEET_WAIT', JSON.stringify(w)); return w;
+}
+function meetPins_() { try { return JSON.parse(props.getProperty('MEET_PINS') || '{}'); } catch (e) { return {}; } }
+function meetHash_(t) { let h = 5381; const s = String(t || '').replace(/\s+/g, ' ').trim(); for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); }
+
+/** ✍️ ชุดข้อมูลให้ Claude เขียนรายงานเต็ม (เจ้าของกดเองทุกครั้ง) วางในโฟลเดอร์ส่วนตัวข้าง "1 รอยืนยัน" */
+function meetHandoff_(p) {
+  const c = meetCfg_(), h = p.pack;
+  if (!c.pending) throw new Error('ยังไม่ได้เชื่อมคลังรายงานการประชุม');
+  if (!h || !h.title || !Array.isArray(h.transcript) || !h.transcript.length) throw new Error('ยังไม่มีผลถอดเสียงให้เขียน');
+  h.transcript.forEach(t => {   // ชี้ไฟล์จริงให้ครบ: ฉบับที่แก้แล้วก่อน ไม่มีค่อยใช้ฉบับจากตัวถอด
+    const r = audioTx_({ name: t.name, at: t.at, edit: t.tx });
+    if (r.state !== 'done') throw new Error('"' + t.name + '" ยังถอดเสียงไม่เสร็จ');
+    t.file = r.file; t.edited = r.edited; delete t.tx;
+    const mics = txNewest_('ถอดเสียง ' + txStem_(t.name) + '.mics.json', Date.parse(t.at || '') || 0); t.mics = mics ? mics.getId() : '';
+  });
+  const par = DriveApp.getFolderById(c.pending).getParents(); if (!par.hasNext()) throw new Error('ไม่พบโฟลเดอร์ระบบของคลัง');
+  const root = par.next(), NAME = '0 รอ Claude เขียนรายงาน', it = root.getFoldersByName(NAME), dir = it.hasNext() ? it.next() : root.createFolder(NAME);
+  const name = 'jodkrob-' + String(p.name || '').replace(/[^\w-]/g, '').slice(0, 40) + '.handoff.json', text = JSON.stringify(h, null, 1), old = dir.getFilesByName(name);
+  if (old.hasNext()) { const f = old.next(); f.setContent(text); return { name: name, fileId: f.getId(), folder: NAME }; }
+  const f = dir.createFile(Utilities.newBlob(text, 'application/json', name)); return { name: name, fileId: f.getId(), folder: NAME };
 }
 
 /* ---------- 3) บันทึกประชุม → ร่างรายงานรูปแบบคลัง ---------- */
@@ -320,23 +362,31 @@ function meetSend_(p) {
   if (!c.pending) throw new Error('ยังไม่ได้เชื่อมคลังรายงานการประชุม');
   const d = p.minute;
   if (!d || !d.meeting_name || !Array.isArray(d.agenda) || !d.agenda.length) throw new Error('ร่างรายงานยังไม่ครบ (ต้องมีชื่อการประชุมและวาระอย่างน้อย 1 วาระ)');
-  const folder = DriveApp.getFolderById(c.pending);
-  const text = JSON.stringify(d, null, 1);
+  delete d._confirmed;   // เลขเอกสารที่ยืนยันแล้วต้องมาจากไฟล์ในคลังเท่านั้น
+  const folder = DriveApp.getFolderById(c.pending), text = JSON.stringify(d, null, 1), url = c.url ? c.url + '?page=confirm' : '';
+  /** เขียนทับได้เฉพาะร่างที่ยังไม่มีใครแก้ในหน้ายืนยัน */
+  const over = f => {
+    let old = {}; try { old = JSON.parse(f.getBlob().getDataAsString('UTF-8')); } catch (e) {}
+    if (old._confirmed) throw new Error('ฉบับนี้ยืนยันแล้วและกำลังแก้อยู่ในคลัง แก้ต่อในหน้ายืนยันได้เลย ส่งทับจากแอปแล้วที่แก้ไว้จะหาย');
+    if (p.seen && f.getLastUpdated().getTime() > Number(p.seen) + 5000 && !p.force) throw new Error('ร่างนี้ถูกแก้ในหน้ายืนยันหลังจากส่งครั้งก่อน แก้ต่อในหน้ายืนยัน เพื่อไม่ให้ที่แก้ไว้หาย');
+    f.setContent(text);
+    return { fileId: f.getId(), name: f.getName(), updated: true, seen: DriveApp.getFileById(f.getId()).getLastUpdated().getTime(), confirmUrl: url };
+  };
   if (p.fileId) {
     try {
       const f = DriveApp.getFileById(p.fileId);
       const parents = f.getParents();
       let inPending = false;
       while (parents.hasNext()) if (parents.next().getId() === c.pending) inPending = true;
-      if (inPending && !f.isTrashed()) { f.setContent(text); return { fileId: f.getId(), name: f.getName(), updated: true, confirmUrl: c.url ? c.url + '?page=confirm' : '' }; }
+      if (inPending && !f.isTrashed()) return over(f);
       if (!f.isTrashed()) throw new Error('รายงานนี้ถูกยืนยันไปแล้ว ถ้าจะแก้ให้กด "ดึงกลับมาแก้" ในหน้ายืนยันของคลัง');
-    } catch (e) { if (/ยืนยันไปแล้ว/.test(e.message)) throw e; }
+    } catch (e) { if (/ยืนยัน/.test(e.message)) throw e; }
   }
   const key = 'jodkrob-' + String(p.name || Utilities.formatDate(new Date(), TZ, 'yyyyMMdd-HHmm')).replace(/[^\w-]/g, '').slice(0, 40);
   const dup = folder.getFilesByName(key + '.minute.json');   // คำตอบครั้งก่อนหลุดกลางทาง = เขียนทับร่างเดิม ไม่สร้างซ้ำ
-  if (dup.hasNext()) { const d = dup.next(); if (!d.isTrashed()) { d.setContent(text); return { fileId: d.getId(), name: d.getName(), updated: true, confirmUrl: c.url ? c.url + '?page=confirm' : '' }; } }
+  if (dup.hasNext()) { const d = dup.next(); if (!d.isTrashed()) return over(d); }
   const f = folder.createFile(Utilities.newBlob(text, 'application/json', key + '.minute.json'));
-  return { fileId: f.getId(), name: f.getName(), updated: false, confirmUrl: c.url ? c.url + '?page=confirm' : '' };
+  return { fileId: f.getId(), name: f.getName(), updated: false, seen: f.getLastUpdated().getTime(), confirmUrl: c.url ? c.url + '?page=confirm' : '' };
 }
 
 /** ข้อความสรุปทาง LINE: งานจากประชุมที่ค้าง/เลยกำหนด */

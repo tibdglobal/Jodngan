@@ -20,7 +20,7 @@ async function local() {
     ${row(ob.length ? null : true, 'รายการรอส่ง', ob.length ? ob.length + ' รายการ' : 'ไม่มี', ob.length ? 'จะส่งเองเมื่อออนไลน์' : '')}
     ${fail.length ? row(null, 'ส่งแล้วระบบไม่รับ', fail.length + ' รายการ', esc(fail.slice(-1)[0].error || '')) : ''}
   </ul>
-  <div class="st-btns"><button type="button" class="mini" id="stCache">🔄 ล้างแคชแล้วโหลดใหม่</button>${fail.length ? '<button type="button" class="mini" id="stFail">ล้างรายการที่ไม่รับ</button>' : ''}</div></section>`;
+  <div class="st-btns"><button type="button" class="mini" id="stCache">🔄 ล้างแคชแล้วโหลดใหม่</button>${fail.length ? '<button type="button" class="mini" id="stResend">ส่งใหม่</button><button type="button" class="mini" id="stFail">ล้างรายการที่ไม่รับ</button>' : ''}</div></section>`;
 }
 
 function remote(r) {
@@ -79,6 +79,7 @@ async function load() {
 function bind() {
   const on = (id, fn) => { const b = document.getElementById(id); if (b) b.onclick = fn; };
   on('stCache', async () => { try { (await caches.keys()).forEach(k => caches.delete(k)); const rs = await navigator.serviceWorker.getRegistrations(); rs.forEach(r => r.update()); } catch (e) {} location.reload(); });
+  on('stResend', async () => { $('#stMsg').textContent = 'กำลังส่ง…'; await window.hubResend(); load(); });
   on('stFail', () => { LS.set('hubOutboxFail', []); load(); });
   on('stAi', async () => {
     $('#stMsg').textContent = 'กำลังทดสอบ AI…';

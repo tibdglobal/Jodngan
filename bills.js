@@ -47,6 +47,9 @@ const hasProof = b => (b.files || []).length > 0;
 // มีเอกสารตัวจริงไหม: รูปถ่ายใบเสร็จ/ใบกำกับ = มีตัวจริง (ไม่ต้องแนบภาพท้ายใบเบิก) · PDF/สลิป/รูปแคป = ไม่มีตัวจริง
 const isOrig = f => f.orig !== undefined && f.orig !== '' ? !!f.orig : (/^image\/jpe?g$/.test(f.mime || '') && ['receipt', 'taxinv', 'cert'].includes(f.kind));   // แนบไฟล์อะไรก็ได้ (รวมสลิป) = มีหลักฐานแล้ว
 
+/** รายการว่างบอกได้ต่อเมื่อโหลดสำเร็จแล้วเท่านั้น ไม่งั้นเหมือนข้อมูลหาย */
+let got = 0;
+const emptyOr = html => got === 1 ? html : !cfg.key ? '<p class="empty">ยังไม่ได้เชื่อมเครื่องนี้ พิมพ์ "ลิงก์" ใน LINE แล้วเปิดลิงก์ที่ได้</p>' : got < 0 ? '<p class="empty">โหลดไม่ได้ ข้อมูลยังอยู่ครบ<br><button type="button" class="mini" onclick="document.getElementById(\'btnSync\').click()">ลองใหม่</button></p>' : '<p class="empty">กำลังโหลด…</p>';
 async function api(action, payload = {}) {
   const res = await fetch(cfg.url, { method: 'POST', body: JSON.stringify({ action, key: cfg.key, ...payload }), redirect: 'follow' });
   const data = await res.json();
@@ -70,14 +73,14 @@ async function sync() {
   $('#btnSync').classList.add('spin');
   try {
     const { bills: remote } = await api('bills_list');
-    bills = remote;
+    bills = remote; got = 1;
     LS.set('bills', bills);
     showStatus('');
     render();
     // รายชื่อที่เบิก (บริษัท/โครงการ) ต้องมีตั้งแต่เปิดหน้า ไม่งั้นเครื่องที่ยังไม่เคยเปิดใบเบิกจะนับทุกบิลเป็น TIBD
     api('claim_cfg').then(({ cfg: c }) => { if (c && Object.keys(c).length) { claimCfg = withOrgs({ ...CFG_DEFAULT, ...c }); LS.set('claimCfg', claimCfg); render(); } }).catch(() => {});
   } catch (e) {
-    showStatus('ดึงข้อมูลไม่สำเร็จ: ' + e.message);
+    showStatus('ดึงข้อมูลไม่สำเร็จ: ' + e.message); if (got !== 1) { got = -1; if (!bills.length) render(); }
   } finally {
     $('#btnSync').classList.remove('spin');
   }
@@ -100,7 +103,7 @@ function render() {
   const paidM = mb.filter(b => b.status === 'paid');
   $('#mTotal').textContent = mb.length
     ? `จ่ายไป ${baht(sum(mb))} · ${mb.length} รายการ` + (paidM.length ? ` · ได้เงินคืนแล้ว ${baht(sum(paidM))}` : '')
-    : 'ยังไม่มีบิลในเดือนนี้';
+    : got === 1 || bills.length ? 'ยังไม่มีบิลในเดือนนี้' : got < 0 ? 'โหลดไม่ได้' : 'กำลังโหลด…';
 
   // เดือนอื่นที่ยังขาดหลักฐาน
   const older = bills.filter(b => b.status === 'draft' && !inMonth(b, sumMonth));
@@ -231,7 +234,7 @@ function renderHome(mb) {
   box.innerHTML = '';
   const list = [...mb].sort((a, b) => (b.created || b.date || '').localeCompare(a.created || a.date || '')).slice(0, 5);
   $('#goAll').textContent = mb.length > list.length ? `ดูทั้งหมด (${mb.length}) ›` : 'ดูทั้งหมด ›';
-  if (!list.length) { box.innerHTML = '<p class="empty small">ยังไม่มีบิลในเดือนนี้</p>'; return; }
+  if (!list.length) { box.innerHTML = bills.length ? '<p class="empty small">ยังไม่มีบิลในเดือนนี้</p>' : emptyOr('<p class="empty small">ยังไม่มีบิลในเดือนนี้</p>'); return; }
   const wrap = document.createElement('div');
   wrap.className = 'items';
   list.forEach(b => wrap.appendChild(row(b)));
@@ -1001,7 +1004,7 @@ function loadPdfJs() {
 async function pdfPages(b64, max = 15) {
   const lib = await loadPdfJs();
   const bytes = Uint8Array.from(atob(b64), ch => ch.charCodeAt(0));
-  const pdf = await lib.getDocument({ data: bytes }).promise;
+  const pdf = await lib.getDocument({ data: bytes, isEvalSupported: false }).promise;
   const out = [];
   for (let i = 1; i <= Math.min(pdf.numPages, max); i++) {
     const page = await pdf.getPage(i);
@@ -1135,7 +1138,7 @@ $('#btnCopy').onclick = async () => {
 };
 /* ---------- ข้อมูลบนใบเบิก (เก็บที่ระบบ ใช้ได้ทุกเครื่อง) ---------- */
 const CFG_DEFAULT = { company: 'บริษัท ทีไอบีดี จำกัด', short: 'TIBD', addr: '8/24 ซอยนาวงประชาพัฒนา 6 แขวงสีกัน เขตดอนเมือง กรุงเทพมหานคร',
-  contact: 'โทร. 097-297-1777  Email : nutto0925@gmail.com', payer: 'นายณัชพล สมรักษ์', payee: 'นิติธร สีดำ', payeeAddr: '', payeeId: '', wht: '', idFile: '', idShow: true };
+  contact: '', payer: '', payee: 'นิติธร สีดำ', payeeAddr: '', payeeId: '', wht: '', idFile: '', idShow: true };
 /* 🏢 เบิกได้หลายบริษัท/โครงการ: ข้อมูลหัวใบเบิกแยกต่อที่ (orgs) · ข้อมูลผู้รับเงินใช้ร่วม
    บิลเก็บ id ที่เบิกในช่อง org · ว่าง = ที่แรก (TIBD) บิลเดิมจึงไม่ต้องแก้ */
 const ORG_F = ['company', 'short', 'addr', 'contact', 'payer', 'wht', 'acct'];
@@ -1525,4 +1528,3 @@ $('#btnSync').onclick = sync;
 route();
 sync();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

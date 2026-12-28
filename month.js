@@ -17,14 +17,14 @@ async function load(force) {
   const c = LS.get(cacheKey(month), null);
   if (c) render(c); else $('#ov').innerHTML = '<p class="empty">กำลังรวบรวม…</p>';
   if (c && !force && Date.now() - (c._at || 0) < 60000) return;
-  if (!cfg.key) { showStatus('ยังไม่ได้เชื่อมเครื่อง เปิดลิงก์ส่วนตัวจาก LINE (พิมพ์ ลิงก์) ก่อนครับ'); return; }
+  if (!cfg.key) { if (!c) $('#ov').innerHTML = '<p class="empty">ยังไม่ได้เชื่อมเครื่องนี้</p>'; showStatus('ยังไม่ได้เชื่อมเครื่อง เปิดลิงก์ส่วนตัวจาก LINE (พิมพ์ ลิงก์) ก่อนครับ'); return; }
   const want = month;
   try {
     const r = await api('month_overview', { month: want, work: true });
     r._at = Date.now();
     LS.set(cacheKey(want), r);
     if (want === month) { showStatus(''); render(r); }
-  } catch (e) { showStatus('ดึงภาพรวมไม่สำเร็จ: ' + e.message); }
+  } catch (e) { showStatus('ดึงภาพรวมไม่สำเร็จ: ' + e.message); if (!c && want === month) $('#ov').innerHTML = '<p class="empty">โหลดไม่ได้ ข้อมูลยังอยู่ครบ<br><button type="button" class="mini" onclick="document.getElementById(\'btnSync\').click()">ลองใหม่</button></p>'; }
 }
 
 const pct = (a, b) => b ? Math.min(100, Math.round(a / b * 100)) : 0;

@@ -66,7 +66,8 @@ function audioTx_(p) {
   if (st && txStem_(st.file) === stem) return { state: 'run', pct: Number(st.pct) || 0, seen: st.at || '' };
   const q = st && Array.isArray(st.queue) ? st.queue.map(txStem_).indexOf(stem) : -1;
   if (q >= 0) return { state: 'queue', n: q + 1 + (st.file ? 1 : 0), seen: st.at || '' };
-  return { state: 'wait', seen: st ? st.at || '' : '' };
+  const lack = st && Array.isArray(st.lack) ? st.lack.filter(f => txStem_(f.name) === stem)[0] : null;   // คอมรับใบสั่งแล้ว แต่ไฟล์ยังซิงก์มาไม่ครบ
+  return { state: 'wait', seen: st ? st.at || '' : '', lack: lack ? (lack.files || []).slice(0, 6) : [] };
 }
 
 function audioPart_(p) {

@@ -2474,3 +2474,15 @@ img[data-thid]:not([src]) { background: var(--sunken); min-height: 60px; }
 /* ข้อความเตือนที่ต้องลอยเหนือหน้าต่างที่เปิดอยู่ */
 .status.over { position: fixed; z-index: 70; left: 12px; right: 12px; top: calc(10px + env(safe-area-inset-top)); margin: 0; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); cursor: pointer; }
 .au-rec.bad { outline: 2px solid var(--warn); }
+
+/* ---------- จอแคบ ความคมชัด และปุ่มแตะ ---------- */
+:root { --faint: #6b7178; }
+@media (prefers-color-scheme: dark) { :root { --faint: #8d939b; } .tag { color: #ffc266; } }
+@media (max-width: 420px) {
+  .b-tiles.four.slim, .s-grid, .ov-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .s-grid > :first-child, .ov-tiles > :first-child { grid-column: 1 / -1; }
+  .wide-dlg { width: 100%; }
+  .in-card footer .spacer { flex-basis: 100%; }
+}
+.sync-pill, .resched button, .ov-more { min-height: 36px; }
+.hub-new { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 70; border: 0; border-radius: 999px; padding: 12px 20px; min-height: 44px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; box-shadow: 0 6px 20px rgba(0, 0, 0, .25); }

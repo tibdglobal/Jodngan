@@ -31,12 +31,14 @@
   const soft = ['word', 'name'];   // ใบ้เฉยๆ ไม่นับเป็นจุดที่ต้องตรวจ
   const nameOf = k => ((A || {}).who || {})[k] || `คน ${+k + 1}`;
   const differ = l => (alts[l.t] || []).some(x => !x.same && soft.indexOf(x.kind) < 0) && !l.ok && !!MREC.flag(l);
-  const match = (l, i) => (filter === 'all' || (filter === 'dif' && differ(l)) || (filter === 'chk' ? !!MREC.flag(l) : filter === 'mark' && !!marks[i])) && (!$('#txFind').value.trim() || l.x.toLowerCase().includes($('#txFind').value.trim().toLowerCase()));
+  const match = (l, i) => (filter === 'all' || (filter === 'top' && tops.has(i)) || (filter === 'dif' && differ(l)) || (filter === 'chk' ? !!MREC.flag(l) : filter === 'mark' && !!marks[i])) && (!$('#txFind').value.trim() || l.x.toLowerCase().includes($('#txFind').value.trim().toLowerCase()));
 
+  let tops = new Set();   // จุดสำคัญ 15 จุดแรกที่ต้องฟัง
+  const held = l => ['todos', 'decs', 'asks'].some(k => m[k].some(x => x.a === A.id && x.at === l.t));   // เก็บเป็นงานหรือข้อตกลงแล้ว = สำคัญกว่า
   let heads = {};   // บรรทัดที่เริ่มเปลี่ยนคนพูด {ลำดับบรรทัด: หมายเลขคน}
   function setHeads() { heads = {}; let last = -1; P.lines.forEach((l, i) => { const k = who[l.t]; if (k >= 0 && k !== last) { heads[i] = k; last = k; } }); }
   function rowHtml(l, i) {
-    const al = alts[l.t] || [], why = l => { const f = MREC.flag(l), d = al.filter(x => !x.same); if (!f) return ''; if (f === 'loop') return 'ถอดวนซ้ำ ควรฟังอีกครั้ง'; if (f === 'lang') return 'ไม่แน่ใจว่าพูดภาษาอะไร'; if (f === 'odd') return 'มีคำที่โมเดลชอบแต่งเอง ฟังให้แน่ใจ'; if (f === 'diff') return 'สองโมเดลได้ยินไม่เหมือนกันเลย'; if (f === 'lost') return 'เครื่องฟังไม่ออก แตะเวลาเพื่อฟังเอง'; return d.length ? '' : al.length ? 'มีตัวเลข · ' + al.map(x => x.src).join(' และ ') + ' ได้ตรงกัน' : 'มีตัวเลข'; };
+    const al = alts[l.t] || [], why = l => { const f = MREC.flag(l), d = al.filter(x => !x.same); if (!f) return ''; if (f === 'loop') return 'ถอดวนซ้ำ ควรฟังอีกครั้ง'; if (f === 'lang') return 'ไม่แน่ใจว่าพูดภาษาอะไร'; if (f === 'word') return 'สองโมเดลได้ยินบางคำไม่ตรงกัน'; if (f === 'fast') return 'ข้อความยาวเกินเวลาที่พูด อาจแต่งเพิ่ม'; if (f === 'odd') return 'มีคำที่โมเดลชอบแต่งเอง ฟังให้แน่ใจ'; if (f === 'diff') return 'สองโมเดลได้ยินไม่เหมือนกันเลย'; if (f === 'lost') return 'เครื่องฟังไม่ออก แตะเวลาเพื่อฟังเอง'; return d.length ? '' : al.length ? 'มีตัวเลข · ' + al.map(x => x.src).join(' และ ') + ' ได้ตรงกัน' : 'มีตัวเลข'; };
     const f = MREC.flag(l), mk = (marks[i] || []).map(k => MREC.MARK[k] ? MREC.MARK[k][0] : '').join(''), on = picked(l);
     const k = heads[i], hint = i === edit ? MREC.nameHints(l.x, (people || []).concat((m.people || []).map(p => p.name || p))) : [];
     return `<div class="tx-l${i === cur ? ' now' : ''}${f ? ' ' + f : ''}" data-i="${i}">
@@ -53,14 +55,14 @@
     if (!P) return;
     setHeads();
     const chk = P.lines.filter(l => MREC.flag(l)).length, mk = Object.keys(marks).length;
-    const dif = P.lines.filter(differ).length;
-    $('#txChips').innerHTML = [['all', `ทั้งหมด ${P.lines.length}`], ['chk', `ต้องฟัง ${chk} จุด`], ...(dif || filter === 'dif' ? [['dif', `ได้ยินไม่ตรงกัน ${dif}`]] : []), ...(mk ? [['mark', `📌 ที่ปักไว้ ${mk}`]] : [])].map(([k, t]) => `<button type="button" class="chip${filter === k ? ' on' : ''}" data-f="${k}" aria-pressed="${filter === k}">${t}</button>`).join('');
+    const dif = P.lines.filter(differ).length; tops = new Set(MREC.top(P.lines, 15, held)); A.left = chk;
+    $('#txChips').innerHTML = [['all', `ทั้งหมด ${P.lines.length}`], ...(chk > 15 || filter === 'top' ? [['top', `สำคัญ ${tops.size} จุดก่อน`]] : []), ['chk', `ต้องฟัง ${chk} จุด`], ...(dif || filter === 'dif' ? [['dif', `ได้ยินไม่ตรงกัน ${dif}`]] : []), ...(mk ? [['mark', `📌 ที่ปักไว้ ${mk}`]] : [])].map(([k, t]) => `<button type="button" class="chip${filter === k ? ' on' : ''}" data-f="${k}" aria-pressed="${filter === k}">${t}</button>`).join('');
     const h = P.lines.map((l, i) => match(l, i) ? rowHtml(l, i) : '').join('');
     const tip = LS.get('txTip', 0) ? '' : '<p class="tx-tip">แตะเวลาเพื่อฟังตรงนั้น · แตะข้อความเพื่อแก้หรือเก็บเป็นงาน <button type="button" class="mini" data-tx="tip">เข้าใจแล้ว</button></p>';
     const again = old && !A.redo ? '<p class="tx-tip">ผลนี้มาจากตัวถอดรุ่นก่อน รุ่นใหม่แยกไทยกับอังกฤษและบอกคนพูดได้ <button type="button" class="mini" data-tx="redo">ถอดใหม่</button></p>' : '';
     $('#txBody').innerHTML = h ? again + tip + h : rev() && !$('#txFind').value ? '<div class="tx-wait"><b>ตรวจครบทุกจุดแล้ว</b><p>กลับไปหน้าบันทึกเพื่อทำร่างรายงานได้เลย</p></div>' : '<div class="tx-wait"><p>ไม่เจอบรรทัดที่ตรง</p></div>';
   }
-  const rev = () => filter === 'chk' || filter === 'dif';   // โหมดไล่ตรวจ
+  const rev = () => filter === 'chk' || filter === 'dif' || filter === 'top';   // โหมดไล่ตรวจ
   const row = i => { const el = $('#txBody').querySelector(`.tx-l[data-i="${i}"]`); if (el) el.outerHTML = rowHtml(P.lines[i], i); };
   function setEdit(i) {
     const was = edit;
@@ -87,6 +89,7 @@
         wait(r.state === 'run' ? `<b>กำลังถอดอยู่ ${r.pct}%</b><p>ปิดหน้านี้ได้ ถอดเสร็จแล้วค่อยกลับมาเปิด</p>${ago > 60 ? `<p>ความคืบหน้าล่าสุดเมื่อ ${ago >= 120 ? Math.round(ago / 60) + ' ชั่วโมง' : ago + ' นาที'}ก่อน คอมที่ถอดเสียงอาจหลับหรือปิดอยู่</p>` : ''}`
           : r.state === 'fail' ? `<b>ถอดไม่สำเร็จ</b><p>คอมลองครบแล้วยังไม่ได้ เสียงยังอยู่ครบ</p><p><small>${esc(r.msg)}</small></p><button type="button" class="mini tx-ok" data-tx="redo">ถอดใหม่</button>`
           : r.state === 'queue' ? `<b>รอคิวอยู่ ลำดับที่ ${r.n}</b><p>คอมที่ถอดเสียงกำลังทำไฟล์ก่อนหน้า</p>`
+          : (r.lack || []).length ? `<b>คอมกำลังรอไฟล์เสียงมาให้ครบ</b><p>ยังขาด ${esc(r.lack.join(' และ '))}</p><p>ถ้ารอนานเกินครึ่งชั่วโมง ดูว่า Google Drive บนคอมยังซิงก์อยู่ไหม</p>`
           : `<b>ยังไม่เริ่มถอด</b><p>เปิดคอมที่ลงตัวถอดเสียงไว้ และเปิด Google Drive บนเครื่องนั้นด้วย</p>`, true);
         if (a.prev) $('#txBody').firstElementChild.insertAdjacentHTML('beforeend', '<button type="button" class="mini" data-tx="prev">ดูผลเดิมระหว่างรอ</button>');
         poll = setTimeout(() => { if (my === ses && $('#txDlg').open) load(); }, 60000);
@@ -102,8 +105,8 @@
       fixes = f.fixes || []; P = MREC.parse(r.text);
       if (!P.lines.length) { P = null; return wait('<b>ไม่มีข้อความในผลถอด</b><p>เสียงอาจเงียบหรือเบาเกินไป ลองเปิดฟังไฟล์ใน Drive</p>'); }
       if (!r.edited) P.lines = MREC.unloop(P.lines).map(l => Object.assign(l, { x: MREC.applyFixes(l.x, fixes) }));   // ฉบับแก้แล้วไม่แตะซ้ำ
-      const ok = new Set(a.ok || []), hear = new Set((M || {}).hear || []), digits = x => (x.match(/\d[\d,]*(?:\.\d+)?/g) || []).map(n => +n.replace(/,/g, '')).sort().join();   /* ผลรุ่นก่อนบอกว่าเลขตรงกันไว้หลวมไป เทียบใหม่ */ P.lines.forEach(l => { if (ok.has(l.t)) l.ok = 1; const al = alts[l.t] || [], nu = al.filter(x => !x.kind || x.kind === 'num'); l.q = al.some(x => x.kind === 'lang') ? 'lang' : al.some(x => x.kind === 'diff') ? 'diff' : ''; l.same = nu.length > 0 && nu.every(x => x.same && ((M || {}).ver >= 7 || digits(x.x) === digits(l.x))); if (!l.q && hear.has(l.t)) l.q = 'odd'; });
-      if (a.id === 'mics') a.dur = P.dur;
+      const ok = new Set(a.ok || []), hear = new Set((M || {}).hear || []), fast = new Set((M || {}).fast || []), NUM_ = l => /\d/.test(l.x) && !l.same, digits = x => (x.match(/\d[\d,]*(?:\.\d+)?/g) || []).map(n => +n.replace(/,/g, '')).sort().join();   /* ผลรุ่นก่อนบอกว่าเลขตรงกันไว้หลวมไป เทียบใหม่ */ P.lines.forEach(l => { if (ok.has(l.t)) l.ok = 1; const al = alts[l.t] || [], nu = al.filter(x => !x.kind || x.kind === 'num'); l.q = al.some(x => x.kind === 'lang') ? 'lang' : al.some(x => x.kind === 'diff') ? 'diff' : ''; l.same = nu.length > 0 && nu.every(x => x.same && ((M || {}).ver >= 7 || digits(x.x) === digits(l.x))); if (!l.q && hear.has(l.t)) l.q = 'odd'; if (!l.q && fast.has(l.t)) l.q = 'fast'; if (!l.q && al.some(x => x.kind === 'word' && !x.same)) l.q = NUM_(l) ? '' : 'word'; });
+      if (a.id === 'mics' || !a.dur) a.dur = P.dur;   // ไฟล์ที่อัปโหลดไม่มีความยาว ใช้จากผลถอด
       marks = MREC.markLines(P.lines, MREC.midMarks(T, T.map(t => (t.a || {}).marks || [])));
       const lost = T.filter(t => !t.matched).length; if (lost) state(`มี ${lost} ไฟล์ที่ไม่เจอช่วงซ้ำกัน วางต่อกันตามลำดับ`);
       $('#txFind').hidden = false; $('#txPlay').hidden = false; $('#txFix').hidden = false; state(''); micBtn();
@@ -179,7 +182,7 @@
     const g = MREC.guessFix(l.x, x); Object.keys(PICK).forEach(k => m[k].forEach(p => { if (p.a === A.id && p.at === l.t && p.src === l.x) { if (p.t === l.x) p.t = x; p.src = x; mRenderList(k); } }));
     l.x = x; saveSoon(); if (g) ask(g); return true;
   }
-  function pick(k, l) { m[k].push({ t: l.x, at: l.t, a: A.id, src: l.x }); mRenderList(k); mDirty(true); toast(`${PICK[k][0]} เก็บเป็น${PICK[k][1]}แล้ว`); state(`${PICK[k][0]} เก็บเป็น${PICK[k][1]}แล้ว`); }
+  function pick(k, l, f) { m[k].push(Object.assign({ t: l.x, at: l.t, a: A.id, src: l.x }, f ? { f } : {})); mRenderList(k); mDirty(true); toast(`${PICK[k][0]} เก็บเป็น${PICK[k][1]}แล้ว`); state(`${PICK[k][0]} เก็บเป็น${PICK[k][1]}แล้ว`); }
   function ask(g) {
     const n = P.lines.filter(l => l.x.includes(g.a)).length, box = $('#txAsk');
     box.innerHTML = `<p>จำคำนี้ไว้ใช้ครั้งต่อไปไหม${n ? ` ในไฟล์นี้ยังมีอีก ${n} บรรทัด` : ''}</p><div class="tx-fx"><input id="fxA" value="${esc(g.a)}" aria-label="ได้ยินว่า"><span>เป็น</span><input id="fxB" value="${esc(g.b)}" aria-label="ที่ถูก"></div><div class="c-btns"><button type="button" class="mini tx-ok" data-fx="ok">${n ? 'จำและแก้ทั้งไฟล์' : 'จำไว้'}</button><button type="button" class="mini" data-fx="no">ไม่ต้อง</button></div>`;
@@ -209,7 +212,7 @@
     if (b.dataset.tx === 'who') return askWho(+b.dataset.k);
     if (b.dataset.tx === 'hint') { ta.value = ta.value.replace(b.dataset.a, b.dataset.b); b.remove(); ta.focus(); return; }
     if (b.dataset.tx === 'cancel') { edit = -1; return row(i); }
-    if (b.dataset.tx === 'pick') { if (keep(i, ta.value)) { pick(b.dataset.k, P.lines[i]); edit = -1; row(i); } return; }
+    if (b.dataset.tx === 'pick') { const f0 = MREC.flag(l), x0 = l.x, had = l.ok; if (keep(i, ta.value)) { if (f0 && l.x === x0 && !had) { delete l.ok; A.ok = (A.ok || []).filter(t => t !== l.t); } pick(b.dataset.k, P.lines[i], l.x === x0 ? f0 : ''); edit = -1; row(i); } return; }
     if (b.dataset.tx === 'save' && keep(i, ta.value)) { edit = -1; next(i); }
   });
   /** ตรวจจุดนี้เสร็จ: โหมดควรฟังซ้ำ = เอาออกจากรายการ ถ้ากำลังฟังไล่อยู่ เล่นจุดถัดไปให้เลย */
@@ -249,14 +252,17 @@
   }
   /** ตั้งชื่อคนพูด: ระบบแยกได้แค่ว่าคนละคน ชื่อเจ้าของเป็นคนใส่ เก็บไว้กับบันทึกนี้เท่านั้น */
   function askWho(k) {
-    const L = [...new Set((m.people || []).map(p => p.name || p).filter(x => typeof x === 'string' && x))].slice(0, 12), n = Object.values(who).filter(x => x === k).length;
+    const L = [...new Set((m.people || []).map(p => p.name || p).filter(x => typeof x === 'string' && x))].concat((people || []).filter(x => typeof x === 'string')).filter((x, i, a) => a.indexOf(x) === i).slice(0, 14), n = Object.values(who).filter(x => x === k).length;
     $('#txAsk').innerHTML = `<p><b>${esc(nameOf(k))}</b> พูด ${n} บรรทัด คนนี้คือใคร</p><input id="txWho" type="text" maxlength="40" value="${esc((A.who || {})[k] || '')}" placeholder="พิมพ์ชื่อ" aria-label="ชื่อคนพูด"><div class="c-btns">${L.map(x => `<button type="button" class="mini" data-who="${esc(x)}">${esc(x)}</button>`).join('')}</div><div class="c-btns"><button type="button" class="mini tx-ok" data-who="">เก็บชื่อ</button><button type="button" class="mini" data-fx="no">ปิด</button></div>`;
     $('#txAsk').hidden = false; $('#txAsk').dataset.k = k;
   }
   $('#txAsk').addEventListener('click', e => {
     const b = e.target.closest('[data-who]'); if (!b) return;
     const v = (b.dataset.who || $('#txWho').value).trim().slice(0, 40), k = $('#txAsk').dataset.k;
-    A.who = Object.assign({}, A.who); if (v) A.who[k] = v; else delete A.who[k];
+    const was = (A.who || {})[k]; A.who = Object.assign({}, A.who); if (v) A.who[k] = v; else delete A.who[k];
+    // ชื่อที่ตั้งให้คนพูด = ผู้เข้าร่วม · แก้ชื่อ = แทนชื่อเดิม
+    if (was && was !== v && !Object.values(A.who).includes(was) && (A.whoAdd || []).includes(was)) m.people = m.people.filter(p => p !== was);
+    if (v && !m.people.includes(v)) { m.people.push(v); A.whoAdd = [...(A.whoAdd || []), v]; } mRenderPeople();
     $('#txAsk').hidden = true; const y = $('#txBody').scrollTop; setEdit(-1); renderAll(); $('#txBody').scrollTop = y; mDirty(true);
   });
   function list() { $('#txAsk').innerHTML = `<p>${fixes.length ? 'คำที่จำไว้ ใช้แก้ผลถอดครั้งต่อไปให้เอง' : 'ยังไม่มีคำที่จำไว้ แก้คำในผลถอดแล้วระบบจะถามให้จำ'}</p><div class="tx-fxl">${fixes.map(f => `<div><span>${esc(f.a)} → <b>${esc(f.b)}</b></span><button type="button" class="mini" data-fx="rm" data-a="${esc(f.a)}">เลิกจำ</button></div>`).join('')}</div><div class="c-btns"><button type="button" class="mini" data-fx="no">ปิด</button></div>`; $('#txAsk').hidden = false; }
@@ -275,11 +281,41 @@
 
   /* ---------- ร่างรายงานโดยไม่ใช้ AI ---------- */
   $('#mArcGo').insertAdjacentHTML('beforebegin', '<button type="button" class="mini" id="mArcRule">📄 ร่างจากที่เก็บไว้ (ไม่ใช้ AI)</button>');
+  /** วันเวลาเริ่ม: อัดในแอป = เวลาที่กดอัดจริง · ไฟล์อัปโหลด = ใช้ที่กรอกไว้แต่ให้ตรวจ */
+  window.mRuleDraft = () => {
+    const L = m.audio || [], rec = L.filter(x => x.rec && x.at).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0], used = [...m.todos, ...m.decs, ...m.asks].some(x => x.at != null);
+    let n = m; if (rec) { const d = new Date(rec.at), p = x => String(x).padStart(2, '0'), day = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; if (!m.when || m.when.slice(0, 10) === day) n = Object.assign({}, m, { when: `${day}T${p(d.getHours())}:${p(d.getMinutes())}` }); }
+    m.arc = Object.assign({}, m.arc || {}, { rule: 1, minute: MREC.draft(n, { dur: m.mics && m.mics.dur ? m.mics.dur : L.length === 1 ? L[0].dur || 0 : 0, audio: used, guessStart: L.length > 0 && !rec }) });
+  };
+  /* ---------- ให้ Claude เขียนรายงานเต็ม (ข้อความถอดเสียงออกไปหา AI ภายนอก จึงต้องกดเองและยืนยันทุกครั้ง) ---------- */
+  const done = () => (m.mics && m.mics.tibd ? [Object.assign({ id: 'mics' }, m.mics)] : (m.audio || []).filter(a => a.tibd));
+  $('#mArcGo').insertAdjacentHTML('afterend', '<button type="button" class="mini" id="mArcAi" hidden>✍️ ให้ Claude เขียนรายงาน</button>');
+  $('#mArcPrev').insertAdjacentHTML('beforebegin', '<div id="mArcHand" hidden></div>');
+  const line = h => `อ่าน CLAUDE.md แล้วเขียนรายงานการประชุมจากไฟล์ ${h.name} ในโฟลเดอร์ "${h.folder}" ตามหัวข้อ "เขียนจากผลถอดที่ตรวจแล้ว"`;
+  window.mArcExtra = () => {
+    $('#mArcAi').hidden = !done().length; const h = (m.arc || {}).hand; $('#mArcAi').textContent = h ? '✍️ ส่งชุดข้อมูลใหม่' : '✍️ ให้ Claude เขียนรายงาน';
+    $('#mArcHand').hidden = !h; if (h) $('#mArcHand').innerHTML = '<p class="hint">ชุดข้อมูลพร้อมแล้ว เปิด Claude ในโปรเจกต์รายงานการประชุมแล้ววางคำสั่งนี้ เขียนเสร็จจะไปรอที่หน้ายืนยันของคลัง</p><button type="button" class="mini" id="mHandCopy">คัดลอกคำสั่ง</button>';
+  };
+  $('#mArcHand').addEventListener('click', e => { if (e.target.id === 'mHandCopy') copyText(line(m.arc.hand), 'คัดลอกคำสั่งแล้ว วางใน Claude ได้เลย'); });
+  $('#mArcAi').addEventListener('click', async () => {
+    if (!String(m.title || '').trim()) { showStatus('ตั้งชื่อการประชุมก่อน'); $('#mTitle').focus(); return; }
+    const L = done(), left = L.reduce((s, a) => s + (a.left || 0), 0), un = L.some(a => a.left === undefined);
+    if (!confirm(`ข้อความถอดเสียงของประชุมนี้จะถูกส่งให้ Claude ซึ่งเป็น AI ภายนอก (ไม่ส่งไฟล์เสียง)\n${un ? 'ยังไม่ได้เปิดตรวจผลถอด' : left ? `ยังมีจุดที่ต้องฟังอีก ${left} จุด` : 'ตรวจครบทุกจุดแล้ว'}\n\nส่งไหม?`)) return;
+    const b = $('#mArcAi'), note = m; b.disabled = true; b.textContent = 'กำลังเตรียม…';
+    try {
+      const cut = x => ({ text: x.t, at: x.at != null ? MREC.hms(x.at) : '', who: x.who || '', due: x.due || '', done: !!x.done, unsure: x.f || '' });
+      const pack = { v: 1, made: new Date().toISOString(), title: m.title.trim(), when: m.when || '', place: m.place || '', type: m.type || 'meet', people: m.people, transcript: L.map(a => ({ name: a.tibd.name, at: a.tibd.at, tx: a.tx || '', speakers: a.who || {}, unresolved: a.left === undefined ? null : a.left, checked: (a.ok || []).map(t => MREC.hms(t)), dur: a.dur || 0 })),
+        recordings: (m.audio || []).map(a => ({ name: a.name, start: a.rec ? a.at : '', dur: a.dur || 0 })), sections: m.sections.map(s => ({ name: s.name, at: s.at || '', end: s.end || '', who: s.who || '', rows: s.rows, notes: s.notes, brk: !!s.brk })),
+        picks: { todos: m.todos.map(cut), decs: m.decs.map(cut), asks: m.asks.map(cut) }, app_draft: (m.arc || {}).fileId ? { fileId: m.arc.fileId, name: m.arc.name } : null };
+      const r = await api('meet_handoff', { name: (m.when || '').slice(0, 10).replace(/-/g, '') + '-' + mId.slice(-6), pack });
+      note.arc = Object.assign({}, note.arc || {}, { hand: { name: r.name, folder: r.folder, at: Date.now() } }); if (m === note) { mRenderArc(); mDirty(true); }
+      toast('ชุดข้อมูลพร้อมแล้ว กดคัดลอกคำสั่งไปวางใน Claude');
+    } catch (e) { showStatus('ส่งไม่สำเร็จ: ' + e.message); } finally { b.disabled = false; mArcExtra(); }
+  });
   $('#mArcRule').addEventListener('click', () => {
     if (!m.todos.length && !m.decs.length && !m.sections.length && !m.asks.length) return toast('ยังไม่มีงาน ข้อตกลง หรือหัวข้อในบันทึกนี้');
     if ((m.arc || {}).minute && !confirm('ทำร่างใหม่ทับร่างเดิม?')) return;
-    const L = m.audio || [], used = [...m.todos, ...m.decs].some(x => x.at != null);
-    m.arc = Object.assign({}, m.arc || {}, { minute: MREC.draft(m, { dur: m.mics && m.mics.dur ? m.mics.dur : L.length === 1 ? L[0].dur : 0, audio: used }) });
+    mRuleDraft();
     mRenderArc(); mDirty(true); $('#mArcPrev').scrollIntoView({ block: 'start', behavior: 'smooth' });
   });
 })();
