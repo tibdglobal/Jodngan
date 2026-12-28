@@ -1,0 +1,123 @@
+/* mrec.js — แกนกลางของระบบอัดและถอดเสียงประชุม (ต้นฉบับอยู่ที่ repo MEETING/meetrec)
+ * ไม่แตะหน้าจอ ไม่ต่อเน็ต ไม่ใช้ AI · แอปอื่นคัดลอกไฟล์นี้ไปใช้ ห้ามแก้ที่ปลายทาง */
+(function (root) {
+  'use strict';
+  const pad = n => String(n).padStart(2, '0');
+  const hms = s => { s = Math.max(0, Math.floor(s || 0)); return pad(Math.floor(s / 3600)) + ':' + pad(Math.floor(s % 3600 / 60)) + ':' + pad(s % 60); };
+  const short = s => { const t = hms(s); return t.slice(0, 3) === '00:' ? t.slice(3) : t; };
+  const LINE = /^\[(\d{1,2}):(\d{2}):(\d{2})\]\s?(.*)$/;
+
+  /** ไฟล์ .txt จากตัวถอดเสียง → { head: [บรรทัดหัว], dur, lines: [{ t, x, loop? }] } */
+  function parse(text) {
+    const head = [], lines = [];
+    String(text || '').replace(/^\ufeff/, '').split(/\r?\n/).forEach(l => {
+      const m = LINE.exec(l.trim());
+      if (m) lines.push({ t: +m[1] * 3600 + +m[2] * 60 + +m[3], x: m[4].trim() });
+      else if (!lines.length) { if (l.trim()) head.push(l.trim()); }
+      else if (l.trim()) lines[lines.length - 1].x += ' ' + l.trim();
+    });
+    const d = /ความยาวเสียง:\s*(\d+):(\d{2}):(\d{2})/.exec(head.join('\n'));
+    return { head, dur: d ? +d[1] * 3600 + +d[2] * 60 + +d[3] : lines.length ? lines[lines.length - 1].t : 0, lines };
+  }
+  const format = p => p.head.concat('').concat(p.lines.map(l => `[${hms(l.t)}] ${l.x}`)).join('\n') + '\n';
+
+  /** ยุบวลีที่โมเดลวนซ้ำติดกัน 3 ครั้งขึ้นไปในบรรทัดเดียว เหลือครั้งเดียว · คำซ้ำสั้นๆ แบบคนพูดจริง ("ครับ ครับ ครับ") ไม่แตะ */
+  function unloopText(x) {
+    let hit = false;
+    const out = String(x).replace(/(\S.{7,79}?)(?:\s*\1){2,}(\s*\S*)/g, (all, a, tail) => {
+      const w = a.trim().split(/\s+/);
+      if (!/[ก-๙a-z]/i.test(a) || (w.length > 1 && w.every(k => k === w[0]))) return all;
+      hit = true;
+      const r = tail.trim();
+      return a.trim() + (r && !a.trim().startsWith(r) ? ' ' + r : '');
+    });
+    return { x: out.trim(), loop: hit };
+  }
+  /** ทั้งไฟล์: วลีวนในบรรทัด + บรรทัดเดียวกันซ้ำติดกัน → ยุบและติดป้าย loop ให้คนฟังซ้ำ */
+  function unloop(lines) {
+    const out = [];
+    lines.forEach(l => {
+      const u = unloopText(l.x), prev = out[out.length - 1];
+      if (prev && prev.x === u.x && u.x.length > 5) { prev.loop = true; return; }
+      out.push(Object.assign({}, l, { x: u.x }, u.loop || l.loop ? { loop: true } : {}));
+    });
+    return out;
+  }
+
+  const NUMW = '(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)';
+  const UNIT = '(?:บาท|เปอร์เซ็นต์|เปอร์เซนต์|กิโล|กรัม|ลิตร|มิลลิ|ตัน|ชิ้น|กล่อง|วัน|เดือน|ปี|ดอลลาร์|ยูโร|องศา|ไร่)';
+  const NUM = new RegExp(`\\d|${NUMW}{2,}|${NUMW}\\s?${UNIT}`);
+  /** จุดที่ควรฟังซ้ำ: loop = เสียงวน · num = มีตัวเลข · '' = ปกติ */
+  const flag = l => l.ok ? '' : l.loop ? 'loop' : NUM.test(l.x) ? 'num' : '';
+
+  /** จำได้เฉพาะคำ ไม่ใช่ตัวเลขหรือคำสั้น — แก้เลขที่หนึ่งต้องไม่ลามไปทั้งไฟล์ */
+  const okFix = (a, b) => { a = String(a || '').trim(); b = String(b || '').trim(); return a.length >= 3 && a.length <= 60 && b.length >= 1 && b.length <= 60 && a !== b && !/\d/.test(a) && !new RegExp(`^${NUMW}+$`).test(a); };
+  /** แก้คำตามรายการที่เจ้าของเคยแก้ [{a: ได้ยินว่า, b: ที่ถูก}] · รอบเดียว ยาวก่อน ผลที่แก้แล้วไม่ถูกแก้ซ้ำ */
+  function applyFixes(x, fixes) {
+    const map = new Map((fixes || []).filter(f => okFix(f.a, f.b)).map(f => [f.a, f.b]));
+    if (!map.size) return x;
+    // b มี a อยู่ในตัว (วุฒิ → พี่วุฒิ): เจอรูปที่ถูกอยู่แล้วต้องไม่เติมซ้ำ
+    [...map].forEach(([a, b]) => { if (b.includes(a) && !map.has(b)) map.set(b, b); });
+    const re = new RegExp([...map.keys()].sort((p, q) => q.length - p.length).map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
+    return String(x).replace(re, s => map.get(s));
+  }
+  /** เดาคู่คำที่เปลี่ยนจากการแก้ทั้งบรรทัด (ขยายถึงขอบคำ) → {a, b} หรือ null เมื่อแก้ยาวหรือเป็นตัวเลข */
+  function guessFix(from, to) {
+    const cut = s => { try { return [...new Intl.Segmenter('th', { granularity: 'word' }).segment(s)].map(x => x.segment); } catch (e) { return s.split(/(\s+)/); } };
+    const A = cut(from), B = cut(to);
+    let i = 0, j = 0;
+    while (i < A.length && i < B.length && A[i] === B[i]) i++;
+    while (j < A.length - i && j < B.length - i && A[A.length - 1 - j] === B[B.length - 1 - j]) j++;
+    const a = A.slice(i, A.length - j).join('').trim(), b = B.slice(i, B.length - j).join('').trim();
+    return a.length <= 30 && b.length <= 40 && okFix(a, b) ? { a, b } : null;
+  }
+
+  /** บรรทัดที่กำลังพูด ณ วินาที t (บรรทัดสุดท้ายที่เริ่มไม่เกิน t) */
+  function lineAt(lines, t) { let lo = 0, hi = lines.length - 1, r = 0; while (lo <= hi) { const k = (lo + hi) >> 1; if (lines[k].t <= t + 0.05) { r = k; lo = k + 1; } else hi = k - 1; } return r; }
+  const MARK = { star: ['📌', 'สำคัญ'], todo: ['☐', 'งาน'], dec: ['✅', 'ตกลง'] };
+  /** หมุดที่กดตอนอัด → หมายเลขบรรทัด · คนกดหลังพูดจบ จึงถอยกลับ 5 วินาที */
+  function markLines(lines, marks) { const o = {}; if (lines.length) (marks || []).forEach(k => { const i = lineAt(lines, Math.max(0, k.t - 5)); (o[i] = o[i] || []).push(k.k); }); return o; }
+
+  /** ตัวเฝ้าระดับเสียง: ป้อน rms, peak (0–1), เวลา ms ทุกครั้งที่วัด → '' | 'quiet' | 'clip' | 'dead'
+   *  dead = ไมค์ไม่ส่งเสียงเลย 5 วิ · quiet = เบาตลอด 20 วิ · clip = เสียงแตกใน 4 จาก 10 วิล่าสุด */
+  function meter() {
+    let q = 0, dead = 0, clips = [], last = null;
+    return { push(rms, peak, now) {
+      const dt = last === null ? 0 : Math.min(2, (now - last) / 1000); last = now;
+      dead = peak < 0.0005 ? dead + dt : 0;
+      q = rms < 0.006 ? q + dt : Math.max(0, q - dt * 4);
+      const sec = Math.floor(now / 1000); if (peak >= 0.99 && !clips.includes(sec)) clips.push(sec); clips = clips.filter(c => sec - c < 10);   // นับเป็นวินาที เคาะโต๊ะครั้งเดียวไม่เตือน
+      return dead >= 5 ? 'dead' : clips.length >= 4 ? 'clip' : q >= 20 ? 'quiet' : '';
+    }, reset() { q = dead = 0; clips = []; last = null; } };
+  }
+
+  /** ร่างรายงานตามแบบคลัง TIBD จากสิ่งที่คนเลือกไว้ในบันทึก · ไม่ใช้ AI ไม่แต่งข้อความ
+   *  note = { title, when:'YYYY-MM-DDTHH:MM', place, people:[], sections:[{name, rows, notes}], todos, asks, decs:[{t, at?, who?, due?}] } */
+  function draft(note, opt) {
+    const n = note || {}, o = opt || {}, w = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(n.when || ''), txt = a => (a || []).filter(x => x && String(x.t || '').trim());
+    const verify = [], V = (item, field, text, at, kind) => verify.push({ item, at: at || '', kind: kind || '', field, text: text || '', checked: false });
+    const end = w && w[4] && o.dur ? (+w[4] * 60 + +w[5] + Math.ceil(o.dur / 60)) % 1440 : null;
+    const agenda = (n.sections || []).map(s => ({ topic: (s.name || '').trim(), summary: [...(s.rows || []).filter(r => r.k || r.v).map(r => `${r.k || ''}${r.k && r.v ? ': ' : ''}${r.v || ''}${r.u ? ' ' + r.u : ''}`), (s.notes || '').trim()].filter(Boolean).join('\n') })).filter(s => s.topic || s.summary);
+    const decs = txt(n.decs), asks = txt(n.asks), todos = txt(n.todos);
+    if (!agenda.length) agenda.push({ topic: n.title || 'เรื่องที่ประชุม', summary: '' });
+    if (asks.length) agenda.push({ topic: 'ประเด็นที่ยังค้าง', summary: asks.map(x => '- ' + x.t.trim()).join('\n') });
+    // ข้อตกลงไม่ได้ผูกกับวาระ → รวมเป็นวาระสุดท้าย ไม่เดาว่าเป็นของวาระไหน
+    if (decs.length) agenda.push({ topic: 'ข้อตกลงของที่ประชุม', summary: `ที่ประชุมตกลงกัน ${decs.length} ข้อ`, decision: decs.map(x => '- ' + x.t.trim()).join('\n') });
+    const out = agenda.map((a, i) => ({ no: i + 1, topic: a.topic || `เรื่องที่ ${i + 1}`, summary: a.summary || 'ยังไม่ได้สรุป', decision: a.decision || 'ยังไม่มีมติ' }));
+    out.forEach(a => { if (a.summary === 'ยังไม่ได้สรุป') V(`วาระที่ ${a.no} ยังไม่มีสรุป`, `agenda.${a.no}.summary`, a.summary); });
+    const actions = todos.map((x, i) => ({ no: i + 1, task: x.t.trim(), owner: x.who || '', team: '', status: 'อยู่ระหว่างดำเนินการ', due: /^\d{4}-\d{2}-\d{2}$/.test(x.due || '') ? x.due : '' }));
+    todos.forEach((x, i) => { if (!x.who) V(`งานข้อ ${i + 1} ยังไม่มีผู้รับผิดชอบ`, `actions.${i + 1}.owner`, '', x.at != null ? hms(x.at) : ''); });
+    const num = (x, field, val) => { if (x.at != null && NUM.test(x.t)) { const t = x.t.trim(); V(`ตัวเลขจากเสียง: ${t.slice(0, 80)}`, field, val.split(t).length === 2 ? t : '', hms(x.at), 'ตัวเลข'); } };   // มาจากเสียงและมีตัวเลข = ต้องฟังยืนยัน
+    todos.forEach((x, i) => num(x, `actions.${i + 1}.task`, actions[i].task));
+    decs.forEach(x => num(x, `agenda.${out.length}.decision`, out[out.length - 1].decision));
+    const name = n.title || '';
+    return { template: 'tibd', org: 'บริษัท ทีไอบีดี จำกัด (TIBD Co., Ltd.)', meeting_name: name, short_title: name.slice(0, 40), doc_title: 'รายงานการประชุม ' + name.slice(0, 40),
+      meeting_date: w ? `${w[3]}/${w[2]}/${w[1]}` : '', start_time: w && w[4] ? `${w[4]}.${w[5]}` : '', end_time: end === null ? '' : `${pad(Math.floor(end / 60))}.${pad(end % 60)}`,
+      location: n.place || '', attendees: (n.people || []).length ? [{ side: 'ผู้เข้าร่วม', people: n.people.join(', ') }] : [], objectives: [], agenda: out, actions, verify_items: verify,
+      notes: [!(n.people || []).length && 'รายชื่อผู้เข้าร่วมประชุม', !n.place && 'สถานที่หรือช่องทางประชุม', 'วัตถุประสงค์ของการประชุม'].filter(Boolean),
+      source_note: o.audio ? 'จัดทำจากข้อความที่คนเลือกจากผลถอดเสียงอัตโนมัติและบันทึกในแอปจดงาน ไม่ใช้ AI เรียบเรียง' : 'จัดทำจากบันทึกในแอปจดงาน ไม่ใช้ AI เรียบเรียง', recorder: o.by || '', next_meeting: '' };
+  }
+
+  const API = { hms, short, parse, format, unloopText, unloop, flag, applyFixes, okFix, guessFix, lineAt, markLines, MARK, meter, draft };
+  if (typeof module === 'object' && module.exports) module.exports = API; else root.MREC = API;
+})(typeof self !== 'undefined' ? self : this);

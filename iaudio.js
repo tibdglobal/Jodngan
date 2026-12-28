@@ -4,6 +4,7 @@
  * อัปทีละ 4 MB (resumable upload ของ Drive ผ่าน Apps Script) · 🎧 ส่งสำเนาให้ระบบถอดเสียง TIBD ได้ */
 (() => {
   const CHUNK = 4 * 1024 * 1024;           // ต้องเป็นทวีคูณของ 256 KB
+  const KEEP_MS = 7 * 864e5;               // อัปเสร็จแล้วเก็บเสียงไว้ในเครื่องอีก 7 วัน ให้ฟังคู่กับผลถอดได้ทันที
   const AUDIO_ACCEPT = 'audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.aac,.ogg,.opus,.amr,.3gp,.wma,.flac';
 
   /* ---------- IndexedDB: recs {id, mid, name, mime, dur, at, status:'rec'|'ready', session, offset, size} + parts [rid, n] → blob ---------- */
@@ -35,6 +36,9 @@
         <span class="spacer"></span>
         <button type="button" class="mini" id="auPause">⏸ พัก</button>
         <button type="button" class="mini au-stop" id="auStop">⏹ หยุด</button>
+        <i class="au-lv" id="auLv" aria-hidden="true"><i></i></i>
+        <p class="au-warn" id="auWarn" role="status" hidden></p>
+        <div class="au-marks">${Object.entries(MREC.MARK).map(([k, v]) => `<button type="button" class="mini" data-mark="${k}">${v[0]} ${v[1]}</button>`).join('')}<small id="auMarkN">กดตอนมีเรื่องสำคัญ จะได้หาเจอเร็ว</small></div>
       </div>
       <div id="auList" class="au-list"></div>
       <div class="c-btns" id="auBtns">
@@ -61,8 +65,8 @@
     const mine = pend.filter(p => p.mid === mId);
     $('#auList').innerHTML = list.map((a, i) => `<div class="au-it">
         <a class="au-play" href="${esc(a.url)}" target="_blank" rel="noopener" title="เปิดฟังใน Drive">▶</a>
-        <div class="au-tx"><b>${esc(a.name)}</b><small>${[a.dur ? '⏱ ' + fmtDur(a.dur) : '', a.size ? fmtSize(a.size) : '', a.tibd ? '🎧 ส่งถอดเสียงแล้ว' : ''].filter(Boolean).join(' · ')}</small></div>
-        ${a.tibd ? '' : `<button type="button" class="mini" data-au="tibd" data-i="${i}" title="ส่งสำเนาให้ระบบถอดเสียง TIBD">🎧 ถอดเสียง</button>`}
+        <div class="au-tx"><b>${esc(a.name)}</b><small>${[a.dur ? '⏱ ' + fmtDur(a.dur) : '', a.size ? fmtSize(a.size) : '', (a.marks || []).length ? '📌 ปักไว้ ' + a.marks.length : '', a.tibd ? '🎧 ส่งถอดเสียงแล้ว' : ''].filter(Boolean).join(' · ')}</small></div>
+        ${a.tibd ? `<button type="button" class="mini" data-au="tx" data-i="${i}">📝 ผลถอด</button>` : `<button type="button" class="mini" data-au="tibd" data-i="${i}" title="ส่งสำเนาให้ระบบถอดเสียง TIBD">🎧 ถอดเสียง</button>`}
         <button type="button" class="mini au-x" data-au="rm" data-i="${i}" aria-label="เอาเสียงออก">✕</button>
       </div>`).join('') + mine.map(p => {
         const pct = p.size ? Math.floor((p.offset || 0) / p.size * 100) : 0;
@@ -84,7 +88,8 @@
     render();
     try {
       const all = await getRecs();
-      all.filter(r => !pend.some(p => p.id === r.id)).forEach(r => pend.push(Object.assign(r, rec && rec.id === r.id ? {} : { status: 'ready' })));
+      all.filter(r => r.status === 'kept' && Date.now() - (r.keptAt || 0) > KEEP_MS).forEach(r => delRec(r.id).catch(() => {}));
+      all.filter(r => r.status !== 'kept' && !pend.some(p => p.id === r.id)).forEach(r => pend.push(Object.assign(r, rec && rec.id === r.id ? {} : { status: 'ready' })));
       render();
       pend.filter(p => p.mid === mId && p.status === 'ready').forEach(p => upload(p));
     } catch (e) { console.warn(e); }
@@ -125,7 +130,7 @@
     const mr = new MediaRecorder(out, mime ? { mimeType: mime, audioBitsPerSecond: 96000 } : undefined);
     const type = mr.mimeType || mime || 'audio/webm';
     const now = new Date();
-    const r = { id: 'au' + now.getTime().toString(36), mid: mId, mime: type, at: now.toISOString(), status: 'rec', size: 0, dur: 0,
+    const r = { id: 'au' + now.getTime().toString(36), mid: mId, mime: type, at: now.toISOString(), status: 'rec', size: 0, dur: 0, marks: [],
       name: baseName() + ' ' + now.toTimeString().slice(0, 5).replace(':', '.') + extOf(type) };
     rec = { mr, stream, tab, ac, id: r.id, mid: mId, t0: Date.now(), acc: 0, paused: false, n: 0, r };
     await putRec(r);
@@ -146,6 +151,7 @@
         if (ac) ac.close().catch(() => {});
         clearInterval(rec && rec.timer);
         try { rec && rec.wake && rec.wake.release(); } catch (e) {}
+        try { rec && rec.lv && rec.lv.close(); } catch (e) {}
         rec = null;
         $('#auRec').hidden = true;
         render();
@@ -154,12 +160,47 @@
       }, 400);
     };
     mr.start(10000);
+    watch(out, stream);
     try { rec.wake = await navigator.wakeLock.request('screen'); } catch (e) {}
     $('#auRec').hidden = false; $('#auPause').textContent = '⏸ พัก'; $('#auNote').textContent = 'กำลังอัด';
     rec.timer = setInterval(tick, 500); tick();
     render();
     $('#mAud').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
+  /** วัดระดับเสียงระหว่างอัด: เบาไป แตก หรือไมค์ไม่ส่งเสียง = เตือนทันที ไม่ต้องรอมารู้ตอนถอด */
+  const WARN = { dead: 'ไมค์ไม่ส่งเสียงเลย ตรวจไมค์หรือหยุดแล้วอัดใหม่', quiet: 'เสียงเบามาก ขยับเครื่องเข้าใกล้คนพูด', clip: 'เสียงดังจนแตก ขยับเครื่องออกห่างอีกนิด' };
+  function warn(k, msg) {
+    const el = $('#auWarn'); msg = msg || WARN[k] || '';
+    if (el.textContent === msg && el.hidden === !msg) return;
+    el.textContent = msg; el.hidden = !msg;
+    if (msg && navigator.vibrate) navigator.vibrate(200);
+  }
+  function watch(out, stream) {
+    warn(''); $('#auMarkN').textContent = 'กดตอนมีเรื่องสำคัญ จะได้หาเจอเร็ว';
+    stream.getAudioTracks().forEach(t => { t.onmute = () => warn('', 'ไมค์ถูกโปรแกรมอื่นหรือสายเรียกเข้าดึงไปใช้ ช่วงนี้ไม่มีเสียง'); t.onunmute = () => warn(''); t.onended = () => { if (rec) { stop(); showStatus('ไมค์ถูกตัด เก็บเสียงที่อัดได้แล้ว กด 🔴 อัดเสียง เพื่ออัดต่อเป็นไฟล์ใหม่'); } }; });
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)(), an = ctx.createAnalyser(), mt = MREC.meter();
+      an.fftSize = 2048; ctx.createMediaStreamSource(out).connect(an);
+      const buf = new Float32Array(an.fftSize); rec.lv = ctx;
+      const me = rec, iv = setInterval(() => {   // ถี่พอให้หน้าต่าง 2048 จุดไม่ข้ามเสียงสั้นๆ
+        if (rec !== me) return clearInterval(iv);
+        if (rec.paused || ctx.state !== 'running') { mt.reset(); $('#auLv').firstElementChild.style.width = '0'; if (ctx.state === 'suspended') ctx.resume().catch(() => {}); return; }
+        an.getFloatTimeDomainData(buf);
+        let sum = 0, pk = 0; for (const v of buf) { sum += v * v; if (Math.abs(v) > pk) pk = Math.abs(v); }
+        const rms = Math.sqrt(sum / buf.length);
+        $('#auLv').firstElementChild.style.width = Math.round(Math.max(0, Math.min(1, (20 * Math.log10(rms + 1e-6) + 60) / 50)) * 100) + '%';
+        if (!stream.getAudioTracks().some(t => t.muted)) warn(mt.push(rms, pk, Date.now()));
+      }, 60);
+    } catch (e) { $('#auLv').hidden = true; }   // วัดไม่ได้ = อัดต่อได้ตามปกติ
+  }
+  $('#auRec').addEventListener('click', e => {
+    const b = e.target.closest('[data-mark]'); if (!b || !rec) return;
+    const k = b.dataset.mark, t = elapsed();
+    rec.r.marks.push({ t, k }); putRec(Object.assign({}, rec.r, { dur: t })).catch(() => {});
+    $('#auMarkN').textContent = `${MREC.MARK[k][0]} ปักที่ ${MREC.short(t)} แล้ว (รวม ${rec.r.marks.length})`;
+    if (navigator.vibrate) navigator.vibrate(30);
+  });
+
   /** รายชื่อไมค์ (ชื่อจะขึ้นหลังอนุญาตไมค์แล้ว) · มีไมค์เดียว = ซ่อนช่องเลือก */
   async function listMics() {
     try {
@@ -175,7 +216,7 @@
     if (final) rec.acc += rec.paused ? 0 : Date.now() - rec.t0, rec.t0 = Date.now();
     return Math.round(s);
   }
-  function tick() { if (rec) $('#auTime').textContent = fmtDur(elapsed()); }
+  function tick() { if (rec) { $('#auTime').textContent = fmtDur(elapsed()); } }
   function pause() {
     if (!rec) return;
     if (rec.paused) { rec.mr.resume(); rec.t0 = Date.now(); rec.paused = false; }
@@ -232,9 +273,10 @@
           try { const q = await api('audio_chunk', { session: p.session, total: p.size, probe: 1 }); if (q.done) file = q.file; else p.offset = q.next; } catch (e) {}
         }
       }
-      attach(p.mid, { id: file.id, name: p.name, url: file.url, mime: p.mime, size: file.size || p.size, dur: p.dur || 0, at: p.at });
+      attach(p.mid, { id: file.id, name: p.name, url: file.url, mime: p.mime, size: file.size || p.size, dur: p.dur || 0, at: p.at, marks: p.marks || [] });
+      if (files[p.id]) await delRec(p.id).catch(() => {});
+      else await putRec(Object.assign(stripFile(p), { status: 'kept', drive: file.id, keptAt: Date.now(), session: '' })).catch(() => {});
       delete files[p.id];
-      await delRec(p.id).catch(() => {});
       pend = pend.filter(x => x.id !== p.id);
       toast('🎙 อัปเสียงขึ้น Drive แล้ว');
     } catch (err) {
@@ -292,6 +334,7 @@
     }
     const i = +b.dataset.i, a = m.audio[i];
     if (!a) return;
+    if (act === 'tx') return window.mTxOpen && mTxOpen(a);
     if (act === 'rm') {
       if (!confirm('เอาเสียง "' + a.name + '" ออกจากบันทึก? ไฟล์ใน Drive จะย้ายไปถังขยะ (กู้คืนได้ใน 30 วัน)')) return;
       m.audio.splice(i, 1); render(); mDirty(true);
@@ -306,12 +349,30 @@
   });
   /** ส่งสำเนาเข้าโฟลเดอร์ไฟล์เสียงของระบบถอดเสียง TIBD → คอมที่รัน tibd-autotx ถอดให้เองแล้ววาง transcript ข้างกัน */
   async function sendTibd(a, quiet) {
-    const r = await api('audio_tibd', { id: a.id, name: baseName() });
+    const r = await api('audio_tibd', { id: a.id, name: a.name });
     a.tibd = { id: r.copy.id, name: r.copy.name, at: new Date().toISOString() };
     render(); mDirty(true);
-    if (quiet) toast('🎧 ส่งถอดเสียงแล้ว · รอ transcript ในโฟลเดอร์ transcipt รายงานการประชุม');
+    if (quiet) toast('🎧 ส่งถอดเสียงแล้ว · ถอดเสร็จแล้วกด 📝 ผลถอด อ่านได้ในแอป');
     else copyText('ถอดเสียงไฟล์ "' + r.copy.name + '" ในโฟลเดอร์ไฟล์เสียงประชุม แล้วทำรายงานเข้า "1 รอยืนยัน"', '🎧 ส่งแล้ว · ถ้าคอมถอดเสียงไม่ได้เปิดอยู่ วางข้อความที่คัดลอกไว้สั่ง Claude ได้');
   }
+
+  /** เสียงของไฟล์นี้ไว้ฟังคู่กับผลถอด: เครื่องที่อัดเองมีอยู่แล้ว · เครื่องอื่นโหลดจาก Drive ทีละท่อนแล้วจำไว้ 7 วัน */
+  window.mAudioBlob = async (a, onPct, alive = () => true) => {
+    const hit = (await getRecs().catch(() => [])).find(r => r.status === 'kept' && r.drive === a.id);
+    if (hit) { const L = await getParts(hit.id); if (L.length) return new Blob(L.sort((x, y) => x.n - y.n).map(x => x.blob), { type: a.mime || hit.mime }); }
+    const out = []; let off = 0, total = 1;
+    while (off < total) {
+      if (!alive()) return null;
+      const r = await api('audio_part', { id: a.id, offset: off }); total = r.total;
+      if (r.next <= off) break;
+      const bin = atob(r.data), u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k);
+      out.push(new Blob([u])); off = r.next; onPct && onPct(Math.round(off / total * 100));
+    }
+    const id = 'dl' + a.id;
+    try { for (let n = 0; n < out.length; n++) await putPart(id, n, out[n]); await putRec({ id, mid: '', status: 'kept', drive: a.id, keptAt: Date.now(), mime: a.mime, size: total }); } catch (e) { delRec(id).catch(() => {}); }
+    return new Blob(out, { type: a.mime });
+  };
+  window.mAudioRender = () => render();
 
   /* ---------- ตัวเลือกการอัด (จำไว้ในเครื่อง) ---------- */
   const desktop = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && matchMedia('(pointer: fine)').matches;

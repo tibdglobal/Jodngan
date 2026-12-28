@@ -6,7 +6,7 @@
  * - ส่งสรุปงานตอนเช้า + เตือนตามเวลา ผ่าน LINE (รวมหลายงานเป็นข้อความเดียวเพื่อประหยัดโควตา)
  */
 
-const BACKEND_VER = 74;   // เพิ่มทุกครั้งที่ deploy (โชว์ในหน้าสถานะระบบ)
+const BACKEND_VER = 75;   // เพิ่มทุกครั้งที่ deploy (โชว์ในหน้าสถานะระบบ)
 const SHEET_NAME = 'Tasks';
 // 'project' อยู่ท้ายสุด เพื่อให้ Sheet เดิมใช้ต่อได้โดยข้อมูลไม่เลื่อนคอลัมน์
 // 'source' = คีย์นัดหมายจาก Google Calendar (กันดึงซ้ำ)
@@ -188,6 +188,10 @@ function doPost(e) {
       case 'audio_start': return json_({ ok: true, ...audioStart_(body) });
       case 'audio_chunk': return json_({ ok: true, ...audioChunk_(body) });
       case 'audio_tibd':  return json_({ ok: true, copy: audioToTibd_(body) });
+      case 'audio_tx':    return json_({ ok: true, ...audioTx_(body) });   // 📝 ผลถอดเสียง (MeetRec.gs)
+      case 'audio_part':  return json_({ ok: true, ...audioPart_(body) });
+      case 'audio_tx_save': return json_({ ok: true, ...audioTxSave_(body) });
+      case 'tx_fixes':    return json_({ ok: true, ...txFixes_(body) });
       case 'audio_rm':    return json_({ ok: true, removed: audioRemove_(body.id) });
       case 'bill_snap': case 'bill_upload': body.__pre = preRead_(body, () => billInbox_(), billCatList_()); break;
     }

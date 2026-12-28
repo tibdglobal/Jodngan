@@ -28,7 +28,7 @@ function meetCfg_() {
 }
 /** ตั้งค่าครั้งแรก (เรียกจากหน้าเว็บ: api('meet_setup', {sheet, pending, sys, url})) */
 function meetSetup_(p) {
-  ['sheet', 'pending', 'sys', 'url', 'me', 'audio'].forEach(k => {
+  ['sheet', 'pending', 'sys', 'url', 'me', 'audio', 'tx'].forEach(k => {
     if (p[k] !== undefined) props.setProperty('MEET_' + k.toUpperCase() + (k === 'url' || k === 'me' ? '' : '_ID'), String(p[k]).trim());
   });
   const c = meetCfg_();
@@ -37,6 +37,8 @@ function meetSetup_(p) {
   try { out.pendingName = DriveApp.getFolderById(c.pending).getName(); } catch (e) { out.pendingErr = String(e.message || e); }
   const au = props.getProperty('MEET_AUDIO_ID');
   if (au) { try { out.audioName = DriveApp.getFolderById(au).getName(); } catch (e) { out.audioErr = String(e.message || e); } }
+  const tx = props.getProperty('MEET_TX_ID');
+  if (tx) { try { out.txName = DriveApp.getFolderById(tx).getName(); } catch (e) { out.txErr = String(e.message || e); } }
   return out;
 }
 
