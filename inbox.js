@@ -492,8 +492,20 @@ $('#iDlg').addEventListener('click', e => { if (e.target === $('#iDlg')) $('#iDl
   const t = [p.get('title'), p.get('text'), p.get('url')].filter(Boolean).join(' ').trim();
   if (t) { iIn.value = t; history.replaceState(null, '', location.pathname); setTimeout(() => { grow(); iIn.focus(); }, 50); }
   if (p.get('q')) { q = p.get('q'); $('#iSearch').value = q; history.replaceState(null, '', location.pathname); render(); }
+  if (p.get('open')) { const id = p.get('open'), tx = p.get('tx'); history.replaceState(null, '', location.pathname); openLink(id, tx); }   // ลิงก์จาก LINE: เปิดบันทึก + ผลถอดเสียง
   if (p.get('shared')) { history.replaceState(null, '', location.pathname); takeShared(); }
 })();
+function openLink(id, tx) {
+  let n = 0; const t = setInterval(() => {
+    const o = items.find(x => x.id === id);
+    if (typeof openMeet !== 'function' || !window.mTxOpen || (!o && ++n < 80)) return;   // รอสคริปต์และรายการโหลด ไม่เกิน 20 วินาที
+    clearInterval(t);
+    if (!o) return showStatus('ไม่เจอบันทึกนี้ อาจถูกลบไปแล้ว');
+    openMeet(o); if (!tx) return;
+    const same = a => a && a.tibd && a.tibd.name.replace(/\.[a-z0-9]{2,5}$/i, '') === tx;
+    if (same(m.mics)) mTxOpen(Object.assign(m.mics, { id: 'mics', dur: 0 })); else { const a = (m.audio || []).find(same); if (a) mTxOpen(a); }
+  }, 250);
+}
 /* 📤 แชร์จากแอปอื่นเข้าจดครบ (Android: เมนูแชร์ → จดครบ) · sw.js รับไว้ในแคช 'jodkrob-share' แล้วเปิดหน้านี้ ?shared=1 */
 async function takeShared() {
   try {

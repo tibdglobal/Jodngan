@@ -2428,6 +2428,9 @@ img[data-thid]:not([src]) { background: var(--sunken); min-height: 60px; }
 .tx-body { display: block; overflow-y: auto; padding: 8px 12px 24px; }
 @media (min-width: 800px) { .tx-body, .tx-head, .tx-ask, .tx-play { padding-left: max(14px, calc(50vw - 380px)); padding-right: max(14px, calc(50vw - 380px)); } }
 .tx-l { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: start; border-bottom: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 48px; }
+.tx-who { grid-column: 1 / -1; justify-self: start; font: inherit; font-size: calc(12px * var(--fs, 1)); font-weight: 600; border: 0; border-radius: 99px; padding: 4px 12px; margin: 10px 0 0 4px; min-height: 30px; cursor: pointer; color: var(--ink, inherit); background: color-mix(in srgb, var(--wc, #3b82f6) 20%, transparent); }
+.tx-who.w1 { --wc: #f59e0b; } .tx-who.w2 { --wc: #10b981; } .tx-who.w3 { --wc: #ec4899; } .tx-who.w4 { --wc: #8b5cf6; } .tx-who.w5 { --wc: #64748b; }
+.tx-dif.soft { opacity: .75; }
 .tx-l.now { background: var(--accent-soft); }
 .tx-t, .tx-x { font: inherit; border: 0; background: none; color: inherit; text-align: left; padding: 10px 6px; min-height: 44px; cursor: pointer; }
 .tx-t { padding: 12px 4px; line-height: 1.6; font-size: calc(13px * var(--fs, 1)); font-variant-numeric: tabular-nums; color: var(--accent); }

@@ -343,7 +343,7 @@
     b.disabled = true; b.textContent = 'กำลังส่ง…';
     try {
       // เวลาเริ่มเชื่อได้เฉพาะไฟล์ที่อัดในแอป ไฟล์ที่อัปมารู้แค่เวลาอัป
-      const r = await api('audio_set', { name: baseName(), files: L.map(a => ({ id: a.id, name: a.name, copy: (a.tibd || {}).id || '', start: a.rec ? Date.parse(a.at) / 1000 : null })) });
+      const r = await api('audio_set', { note: mId, title: m.title || baseName(), name: baseName(), files: L.map(a => ({ id: a.id, name: a.name, copy: (a.tibd || {}).id || '', start: a.rec ? Date.parse(a.at) / 1000 : null })) });
       note.mics = { ids: L.map(a => a.id), name: r.name, tibd: { name: r.name, at: r.at } };
       L.forEach((a, i) => { if (!a.tibd) a.tibd = { id: r.files[i].id, name: r.files[i].name, at: r.at, set: 1 }; });
       if (m === note) { render(); mDirty(true); toast('ส่งแล้ว ถอดเสร็จกด 📝 ผลถอดรวม'); }
@@ -376,7 +376,7 @@
   });
   /** ส่งสำเนาเข้าโฟลเดอร์ไฟล์เสียงของระบบถอดเสียง TIBD → คอมที่รัน tibd-autotx ถอดให้เองแล้ววาง transcript ข้างกัน */
   async function sendTibd(a, quiet) {
-    const r = await api('audio_tibd', { id: a.id, name: a.name });
+    const r = await api('audio_tibd', { id: a.id, name: a.name, note: mId, title: m.title || a.name });
     a.tibd = { id: r.copy.id, name: r.copy.name, at: new Date().toISOString() };
     render(); mDirty(true);
     if (quiet) toast('🎧 ส่งถอดเสียงแล้ว · ถอดเสร็จแล้วกด 📝 ผลถอด อ่านได้ในแอป');

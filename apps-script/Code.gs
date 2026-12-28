@@ -6,7 +6,7 @@
  * - ส่งสรุปงานตอนเช้า + เตือนตามเวลา ผ่าน LINE (รวมหลายงานเป็นข้อความเดียวเพื่อประหยัดโควตา)
  */
 
-const BACKEND_VER = 75;   // เพิ่มทุกครั้งที่ deploy (โชว์ในหน้าสถานะระบบ)
+const BACKEND_VER = 76;   // เพิ่มทุกครั้งที่ deploy (โชว์ในหน้าสถานะระบบ)
 const SHEET_NAME = 'Tasks';
 // 'project' อยู่ท้ายสุด เพื่อให้ Sheet เดิมใช้ต่อได้โดยข้อมูลไม่เลื่อนคอลัมน์
 // 'source' = คีย์นัดหมายจาก Google Calendar (กันดึงซ้ำ)
@@ -187,12 +187,13 @@ function doPost(e) {
       case 'inbox_ocr':  body.__ocr = inboxOcrRead_(body.id); break;   // อ่านนอกล็อก แล้วค่อยบันทึกในล็อก
       case 'audio_start': return json_({ ok: true, ...audioStart_(body) });
       case 'audio_chunk': return json_({ ok: true, ...audioChunk_(body) });
-      case 'audio_tibd':  return json_({ ok: true, copy: audioToTibd_(body) });
+      case 'audio_tibd':  { const c = audioToTibd_(body); txWatch_(c.name, body); return json_({ ok: true, copy: c }); }
       case 'audio_tx':    return json_({ ok: true, ...audioTx_(body) });   // 📝 ผลถอดเสียง (MeetRec.gs)
-      case 'audio_set':   return json_({ ok: true, ...audioSet_(body) });
+      case 'audio_set':   { const r = audioSet_(body); txWatch_(r.name, body); return json_({ ok: true, ...r }); }
       case 'audio_part':  return json_({ ok: true, ...audioPart_(body) });
       case 'audio_tx_save': return json_({ ok: true, ...audioTxSave_(body) });
       case 'tx_fixes':    return json_({ ok: true, ...txFixes_(body) });
+      case 'meet_names':  return json_({ ok: true, people: meetLists_().people });   // ชื่อคนในคลัง ใช้ชี้ชื่อที่อาจถอดผิด
       case 'audio_rm':    return json_({ ok: true, removed: audioRemove_(body.id) });
       case 'bill_snap': case 'bill_upload': body.__pre = preRead_(body, () => billInbox_(), billCatList_()); break;
     }
@@ -445,6 +446,7 @@ function buildPre_(tasks) {
 
 /** เตือนงานที่ถึงเวลาใน 15 นาทีข้างหน้า รวมเป็น 1 ข้อความ */
 function checkReminders() {
+  try { if (typeof txTick_ === 'function') txTick_(); } catch (e) { console.warn('txTick: ' + e); }   // 📝 ถอดเสียงเสร็จหรือสะดุด (นอกล็อก)
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return;
   try {

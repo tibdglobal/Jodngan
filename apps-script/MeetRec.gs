@@ -28,13 +28,14 @@ function txMics_(p, since) { try { const f = txNewest_('ถอดเสียง
 
 function audioSet_(p) {
   const L = (Array.isArray(p.files) ? p.files : []).slice(0, 6), destId = props.getProperty('MEET_AUDIO_ID');
-  if (L.length < 2) throw new Error('ต้องมีเสียงอย่างน้อย 2 ไฟล์');
+  if (!L.length) throw new Error('ไม่มีไฟล์เสียง');   // ไฟล์เดียว = สั่งถอดไฟล์เดิมใหม่
   if (!destId) throw new Error('ยังไม่ได้ตั้งโฟลเดอร์ไฟล์เสียงของระบบถอดเสียง');
   const dir = DriveApp.getFolderById(destId), stem = audioName_(p.name);
   const files = L.map(f => {
     let c = null;   // เคยส่งไปแล้วและยังอยู่ = ใช้ตัวเดิม ไม่คัดลอกซ้ำ
     if (f.copy) try { const o = DriveApp.getFileById(String(f.copy)); if (!o.isTrashed() && txIn_(o, destId)) c = { id: o.getId(), name: o.getName() }; } catch (e) {}
     if (!c) c = audioToTibd_({ id: f.id, name: f.name });
+    const twin = dir.getFilesByName(c.name); twin.next(); if (twin.hasNext()) c = audioToTibd_({ id: f.id, name: f.name });   // ชื่อซ้ำในโฟลเดอร์ คอมแยกไม่ออก = คัดลอกใหม่เป็นชื่อไม่ซ้ำ
     return { id: c.id, name: c.name, start: Number(f.start) || null };
   });
   let name = stem;
@@ -97,4 +98,36 @@ function txFixes_(p) {
     if (write) { const s = JSON.stringify(L); if (f) f.setContent(s); else dir.createFile(Utilities.newBlob(s, 'application/json', TX_FIXES)); }
     return { fixes: L };
   } finally { if (lock) lock.releaseLock(); }
+}
+
+/* ---------- แจ้ง LINE เมื่อถอดเสร็จหรือสะดุด (เข้าแชทส่วนตัวของเจ้าของเท่านั้น) ----------
+ * รายการที่รออยู่ใน Script Property TX_WATCH [{s: ชื่อผล, at, title, note, w: เตือนไปแล้ว}] ไม่เกิน 20 รายการ */
+function txList_(fn) {
+  const lock = LockService.getScriptLock(); lock.waitLock(10000);
+  try { let L = []; try { L = JSON.parse(props.getProperty('TX_WATCH') || '[]'); } catch (e) {} L = fn(L) || L; props.setProperty('TX_WATCH', JSON.stringify(L.slice(-20))); return L; } finally { lock.releaseLock(); }
+}
+function txWatch_(name, p) {
+  try { const s = txStem_(name); txList_(L => L.filter(x => x.s !== s).concat({ s: s, at: Date.now(), title: String(p.title || s).slice(0, 80), note: String(p.note || '').slice(0, 60) })); } catch (e) { console.warn('txWatch: ' + e); }   // แจ้งเตือนพลาดได้ แต่การส่งเสียงต้องไม่ล้ม
+}
+/** สรุปว่าต้องแจ้งอะไร (แยกไว้ให้ทดสอบได้) done = มีผลแล้ว · st = สถานะจากคอมที่ถอด */
+function txSay_(x, done, st, now) {
+  if (done) return { drop: 1, msg: '📝 ถอดเสียงเสร็จแล้ว\n' + x.title };
+  if (now - x.at > 14 * 864e5) return { drop: 1 };
+  if (x.w) return {};
+  const old = st && st.at ? now - Date.parse(st.at) : 1e15, mine = st && txStem_(st.file) === x.s;
+  if (mine && old > 90 * 60000) return { warn: 1, msg: '⚠️ ถอดเสียงค้างที่ ' + (Number(st.pct) || 0) + '%\n' + x.title + '\nคอมที่ถอดอาจปิดหรือหลับอยู่ เปิดเครื่องแล้วจะทำต่อเอง' };
+  if (!mine && !(st && st.file && old < 90 * 60000) && now - x.at > 3 * 36e5) return { warn: 1, msg: '⚠️ ยังไม่เริ่มถอดเสียง\n' + x.title + '\nเปิดคอมที่ลงตัวถอดเสียงและ Google Drive ไว้ แล้วจะเริ่มเอง' };
+  return {};
+}
+function txTick_() {
+  if ((props.getProperty('TX_WATCH') || '[]') === '[]') return;
+  const h = Number(Utilities.formatDate(new Date(), TZ, 'H')); if (h < 7 || h >= 22) return;   // ไม่ปลุกกลางคืน เช้าค่อยแจ้ง
+  const L = JSON.parse(props.getProperty('TX_WATCH')), now = Date.now(); let st = null;
+  try { const it = txFolder_().getFilesByName(TX_STATUS); if (it.hasNext()) st = JSON.parse(txRead_(it.next())); } catch (e) {}
+  const out = L.map(x => ({ x: x, r: txSay_(x, !!txNewest_('ถอดเสียง ' + x.s + '.txt', x.at), st, now) })).filter(o => o.r.msg || o.r.drop);
+  if (!out.length) return;
+  const by = {}; out.forEach(o => { by[o.x.s + '|' + o.x.at] = o.r; });
+  txList_(M => M.filter(x => !(by[x.s + '|' + x.at] || {}).drop).map(x => (by[x.s + '|' + x.at] || {}).warn ? Object.assign(x, { w: 1 }) : x));   // จดก่อนส่ง กันส่งซ้ำ
+  const msg = out.filter(o => o.r.msg).map(o => o.r.msg + (o.r.drop && o.x.note ? '\n' + APP_URL + 'notes.html?open=' + encodeURIComponent(o.x.note) + '&tx=' + encodeURIComponent(o.x.s) : ''));
+  if (msg.length) push_(msg.join('\n\n'));
 }

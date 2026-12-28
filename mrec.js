@@ -46,9 +46,21 @@
 
   const NUMW = '(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)';
   const UNIT = '(?:บาท|เปอร์เซ็นต์|เปอร์เซนต์|กิโล|กรัม|ลิตร|มิลลิ|ตัน|ชิ้น|กล่อง|วัน|เดือน|ปี|ดอลลาร์|ยูโร|องศา|ไร่)';
-  const NUM = new RegExp(`\\d|${NUMW}{2,}|${NUMW}\\s?${UNIT}`);
-  /** จุดที่ควรฟังซ้ำ: loop = เสียงวน · num = มีตัวเลข · '' = ปกติ */
-  const flag = l => l.ok ? '' : l.loop ? 'loop' : NUM.test(l.x) ? 'num' : '';
+  const NUM = new RegExp(`\\d|${NUMW}{2,}|${NUMW}\\s?${UNIT}|\\b(?:eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|percent)\\b`, 'i');
+  /** จุดที่ควรฟังซ้ำ: loop = เสียงวน · num = มีตัวเลข · lang = ไม่แน่ใจว่าพูดภาษาอะไร (l.q) · '' = ปกติ */
+  const flag = l => l.ok ? '' : l.loop ? 'loop' : l.q ? 'lang' : NUM.test(l.x) ? 'num' : '';
+
+  /** ชื่อคนที่อาจถอดผิด: คำหลังคำนำหน้าชื่อ คล้ายชื่อเล่นที่รู้จักแต่ไม่ตรง ต่างกันตัวอักษรเดียว → [{a, b}] แค่เสนอ ไม่แก้เอง */
+  const HON = '(?:พี่|คุณ|น้อง|อาจารย์|ดร\\.?|หมอ|ลุง)', MARKS = /[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]/g;
+  const near1 = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0; while (i < a.length && a[i] === b[i]) i++; let j = 0; while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++; return Math.max(a.length, b.length) - i - j <= 1; };
+  function nameHints(x, people) {
+    const know = [...new Set((people || []).flatMap(p => String(p).split(/[\s(),/]+/)).map(w => w.replace(new RegExp('^' + HON), '')).filter(w => /^[ก-๙]{3,9}$/.test(w) && w.replace(MARKS, '').length > 1))], out = [];
+    for (const g of String(x).matchAll(new RegExp(HON + '\\s?([ก-๙]{2,})', 'g'))) {
+      const t = g[1]; if (know.some(n => t.startsWith(n))) continue;
+      for (const n of know) { const c = [n.length, n.length + 1, n.length - 1].map(k => t.slice(0, k)).find(w => w.length > 2 && !/^[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]/.test(t[w.length] || '') && near1(w, n)); if (c && !out.some(o => o.b === n)) out.push({ a: c, b: n }); }
+    }
+    return out.slice(0, 3);
+  }
 
   /** จำได้เฉพาะคำ ไม่ใช่ตัวเลขหรือคำสั้น — แก้เลขที่หนึ่งต้องไม่ลามไปทั้งไฟล์ */
   const okFix = (a, b) => { a = String(a || '').trim(); b = String(b || '').trim(); return a.length >= 3 && a.length <= 60 && b.length >= 1 && b.length <= 60 && a !== b && !/\d/.test(a) && !new RegExp(`^${NUMW}+$`).test(a); };
@@ -125,6 +137,6 @@
   /** หมุดที่กดบนแต่ละเครื่อง → เวลากลาง เรียงตามเวลา */
   const midMarks = (tracks, marksOf) => tracks.flatMap((t, i) => (marksOf[i] || []).map(k => ({ t: toMid(t.segs, k.t), k: k.k }))).sort((a, b) => a.t - b.t);
 
-  const API = { toFile, toMid, midMarks, hms, short, parse, format, unloopText, unloop, flag, applyFixes, okFix, guessFix, lineAt, markLines, MARK, meter, draft };
+  const API = { toFile, toMid, midMarks, hms, short, parse, format, unloopText, unloop, flag, nameHints, applyFixes, okFix, guessFix, lineAt, markLines, MARK, meter, draft };
   if (typeof module === 'object' && module.exports) module.exports = API; else root.MREC = API;
 })(typeof self !== 'undefined' ? self : this);
