@@ -35,7 +35,12 @@ function audioSet_(p) {
     let c = null;   // เคยส่งไปแล้วและยังอยู่ = ใช้ตัวเดิม ไม่คัดลอกซ้ำ
     if (f.copy) try { const o = DriveApp.getFileById(String(f.copy)); if (!o.isTrashed() && txIn_(o, destId)) c = { id: o.getId(), name: o.getName() }; } catch (e) {}
     if (!c) c = audioToTibd_({ id: f.id, name: f.name });
-    const twin = dir.getFilesByName(c.name); twin.next(); if (twin.hasNext()) c = audioToTibd_({ id: f.id, name: f.name });   // ชื่อซ้ำในโฟลเดอร์ คอมแยกไม่ออก = คัดลอกใหม่เป็นชื่อไม่ซ้ำ
+    const twin = dir.getFilesByName(c.name); twin.next();
+    if (twin.hasNext()) {   // ชื่อซ้ำในโฟลเดอร์ คอมแยกไม่ออก = เปลี่ยนชื่อสำเนานี้ให้ไม่ซ้ำ (ไม่ใช่ของเรา เปลี่ยนไม่ได้ = คัดลอกใหม่)
+      const ext = (c.name.match(/\.[a-z0-9]{2,5}$/i) || [''])[0], st = c.name.slice(0, c.name.length - ext.length); let k = 2;
+      while (k < 50 && dir.getFilesByName(st + ' (' + k + ')' + ext).hasNext()) k++;
+      try { DriveApp.getFileById(c.id).setName(st + ' (' + k + ')' + ext); c.name = st + ' (' + k + ')' + ext; } catch (e) { c = audioToTibd_({ id: f.id, name: f.name }); }
+    }
     return { id: c.id, name: c.name, start: Number(f.start) || null };
   });
   let name = stem;
