@@ -112,7 +112,7 @@ function txList_(fn) {
   try { let L = []; try { L = JSON.parse(props.getProperty('TX_WATCH') || '[]'); } catch (e) {} L = fn(L) || L; props.setProperty('TX_WATCH', JSON.stringify(L.slice(-20))); return L; } finally { lock.releaseLock(); }
 }
 function txWatch_(name, p) {
-  try { const s = txStem_(name); txList_(L => L.filter(x => x.s !== s).concat({ s: s, at: Date.now(), title: String(p.title || s).slice(0, 80), note: String(p.note || '').slice(0, 60) })); } catch (e) { console.warn('txWatch: ' + e); }   // แจ้งเตือนพลาดได้ แต่การส่งเสียงต้องไม่ล้ม
+  try { const s = txStem_(name); txList_(L => L.filter(x => x.s !== s && x.s !== txStem_(p.old)).concat({ s: s, at: Date.now(), title: String(p.title || s).slice(0, 80), note: String(p.note || '').slice(0, 60) })); } catch (e) { console.warn('txWatch: ' + e); }   // แจ้งเตือนพลาดได้ แต่การส่งเสียงต้องไม่ล้ม
 }
 /** สรุปว่าต้องแจ้งอะไร (แยกไว้ให้ทดสอบได้) done = มีผลแล้ว · st = สถานะจากคอมที่ถอด */
 function txSay_(x, done, st, now) {

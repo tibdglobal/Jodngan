@@ -239,7 +239,7 @@
     if (a.tx && !confirm('ถอดใหม่แล้วที่แก้ไว้ในผลเดิมจะไม่ตามมา ทำต่อไหม?')) return;
     b.disabled = true; b.textContent = 'กำลังส่ง…';
     try {
-      const r = await api('audio_set', { note: mId, title: note.title || a.name, name: String(a.tibd.name).replace(/( ถอดใหม่)?( \(\d+\))?(\.[a-z0-9]{2,5})?$/i, '') + ' ถอดใหม่', files: L.map(x => ({ id: x.id, name: x.name, copy: (x.tibd || {}).id || '', start: x.rec ? Date.parse(x.at) / 1000 : null })) });
+      const r = await api('audio_set', { note: mId, title: note.title || a.name, old: a.tibd.name, name: String(a.tibd.name).replace(/( ถอดใหม่)?( \(\d+\))?(\.[a-z0-9]{2,5})?$/i, '') + ' ถอดใหม่', files: L.map(x => ({ id: x.id, name: x.name, copy: (x.tibd || {}).id || '', start: x.rec ? Date.parse(x.at) / 1000 : null })) });
       a.tibd = Object.assign({}, a.tibd, { name: r.name, at: r.at }); a.redo = 1; delete a.tx; delete a.ok; delete a.who;
       if (m === note) mDirty(true); if (my === ses) load();
     } catch (e) { if (my === ses) { b.disabled = false; b.textContent = 'ถอดใหม่'; showTx('ส่งไม่สำเร็จ: ' + e.message); } }
