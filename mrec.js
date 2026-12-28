@@ -121,7 +121,7 @@
     if (decs.length) agenda.push({ topic: 'ข้อตกลงของที่ประชุม', summary: `ที่ประชุมตกลงกัน ${decs.length} ข้อ`, decision: decs.map(x => '- ' + x.t.trim()).join('\n') });
     const out = agenda.map((a, i) => ({ no: i + 1, topic: a.topic || `เรื่องที่ ${i + 1}`, summary: a.summary || 'ยังไม่ได้สรุป', decision: a.decision || 'ยังไม่มีมติ' }));
     out.forEach(a => { if (a.summary === 'ยังไม่ได้สรุป') V(`วาระที่ ${a.no} ยังไม่มีสรุป`, `agenda.${a.no}.summary`, a.summary); });
-    const actions = todos.map((x, i) => ({ no: i + 1, task: x.t.trim(), owner: x.who || '', team: '', status: x.done ? 'เสร็จแล้ว' : 'อยู่ระหว่างดำเนินการ', due: /^\d{4}-\d{2}-\d{2}$/.test(x.due || '') ? x.due : '', ref: x.at != null ? hms(x.at) : '' }));
+    const actions = todos.map((x, i) => ({ no: i + 1, task: x.t.trim(), owner: x.who || '', team: '', status: x.done ? 'เสร็จสิ้นแล้ว' : 'อยู่ระหว่างดำเนินการ', due: /^\d{4}-\d{2}-\d{2}$/.test(x.due || '') ? x.due : '', ref: x.at != null ? hms(x.at) : '' }));
     todos.forEach((x, i) => { if (!x.who) V(`งานข้อ ${i + 1} ยังไม่มีผู้รับผิดชอบ`, `actions.${i + 1}.owner`, '', x.at != null ? hms(x.at) : ''); });
     /* บรรทัดที่มาจากเสียงและผิดแล้วเสียหาย = ต้องฟังยืนยัน: ตัวเลข · ได้/ไม่ได้ · ฟังไม่ออก · จุดที่ยังไม่ได้ตรวจตอนเก็บ */
     const risk = (x, field, val, dec) => {
