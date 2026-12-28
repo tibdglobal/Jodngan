@@ -17,34 +17,41 @@
       <button type="button" class="mini" id="txRew" aria-label="ย้อน 5 วินาที">−5</button>
       <input type="range" id="txSeek" min="0" max="1" step="1" value="0" aria-label="ตำแหน่งเสียง">
       <small id="txTime">0:00</small>
+      <button type="button" class="mini" id="txMic" hidden></button>
       <button type="button" class="mini" id="txRate" aria-label="ความเร็วเสียง">1x</button>
     </footer>
   </div>
 </dialog>`);
   const au = $('#txAu');
+  let T = [], mi = 0, urls = [], alts = {}, lastG = 0;   // T = เครื่องที่อัด [{a: ไฟล์, segs}] · mi = เครื่องที่ฟังอยู่ · เวลาในหน้านี้ทั้งหมดเป็นเวลากลาง
   let A = null, P = null, marks = {}, fixes = [], filter = 'all', cur = -1, edit = -1, url = '', loading = null, timer = 0, saving = null, dirty = false, ses = 0, poll = 0;
 
   const state = t => { $('#txState').textContent = t || ''; };
   const picked = l => ['todos', 'decs', 'asks'].filter(k => m[k].some(x => x.a === A.id && x.at === l.t && x.src === l.x));
-  const match = (l, i) => (filter === 'all' || (filter === 'chk' ? !!MREC.flag(l) : !!marks[i])) && (!$('#txFind').value.trim() || l.x.toLowerCase().includes($('#txFind').value.trim().toLowerCase()));
+  const differ = l => (alts[l.t] || []).some(x => !x.same) && !l.ok && !!MREC.flag(l);
+  const match = (l, i) => (filter === 'all' || (filter === 'dif' && differ(l)) || (filter === 'chk' ? !!MREC.flag(l) : filter === 'mark' && !!marks[i])) && (!$('#txFind').value.trim() || l.x.toLowerCase().includes($('#txFind').value.trim().toLowerCase()));
 
   function rowHtml(l, i) {
+    const al = alts[l.t] || [], why = l => { const f = MREC.flag(l), d = al.filter(x => !x.same); if (!f) return ''; if (f === 'loop') return 'ถอดวนซ้ำ ควรฟังอีกครั้ง'; return d.length ? '' : al.length ? 'มีตัวเลข · ' + al.map(x => x.src).join(' และ ') + ' ได้ตรงกัน' : 'มีตัวเลข'; };
     const f = MREC.flag(l), mk = (marks[i] || []).map(k => MREC.MARK[k] ? MREC.MARK[k][0] : '').join(''), on = picked(l);
     return `<div class="tx-l${i === cur ? ' now' : ''}${f ? ' ' + f : ''}" data-i="${i}">
       <button type="button" class="tx-t" data-tx="play" aria-label="ฟังที่ ${MREC.short(l.t)}">${MREC.short(l.t)}${mk ? `<i>${mk}</i>` : ''}</button>
       ${i === edit ? `<div class="tx-ed"><textarea rows="3" aria-label="แก้ข้อความ">${esc(l.x)}</textarea><div class="c-btns">
+        ${al.filter(x => x.x !== l.x).map((x, n) => `<button type="button" class="tx-alt" data-tx="alt" data-n="${al.indexOf(x)}"><small>${esc(x.src)} ได้ยิน</small>${esc(x.x)}</button>`).join('')}
         <button type="button" class="mini tx-ok" data-tx="save">เก็บที่แก้</button><button type="button" class="mini" data-tx="cancel">ยกเลิก</button></div><div class="c-btns">
         ${Object.entries(PICK).map(([k, v]) => `<button type="button" class="mini${on.includes(k) ? ' on' : ''}" data-tx="pick" data-k="${k}"${on.includes(k) ? ' disabled' : ''}>${v[0]} ${on.includes(k) ? 'เก็บแล้ว' : v[1]}</button>`).join('')}</div></div>`
-      : `<button type="button" class="tx-x" data-tx="edit">${esc(l.x)}${on.map(k => ` <span class="tx-tag">${PICK[k][0]}</span>`).join('')}${f ? `<small>${f === 'loop' ? 'ถอดวนซ้ำ ควรฟังอีกครั้ง' : 'มีตัวเลข'}</small>` : ''}</button>${f ? `<button type="button" class="tx-okb" data-tx="okay" aria-label="ถูกแล้ว ${MREC.short(l.t)}" title="ถูกแล้ว">✓</button>` : ''}`}</div>`;
+      : `<button type="button" class="tx-x" data-tx="edit">${esc(l.x)}${on.map(k => ` <span class="tx-tag">${PICK[k][0]}</span>`).join('')}${f && why(l) ? `<small>${esc(why(l))}</small>` : ''}${f ? al.filter(x => !x.same).map(x => `<small class="tx-dif">${esc(x.src)} ได้ยิน “${esc(x.x)}”</small>`).join('') : ''}</button>${f ? `<button type="button" class="tx-okb" data-tx="okay" aria-label="ถูกแล้ว ${MREC.short(l.t)}" title="ถูกแล้ว">✓</button>` : ''}`}</div>`;
   }
   function renderAll() {
     if (!P) return;
     const chk = P.lines.filter(l => MREC.flag(l)).length, mk = Object.keys(marks).length;
-    $('#txChips').innerHTML = [['all', `ทั้งหมด ${P.lines.length}`], ['chk', `ควรฟังซ้ำ ${chk}`], ...(mk ? [['mark', `📌 ที่ปักไว้ ${mk}`]] : [])].map(([k, t]) => `<button type="button" class="chip${filter === k ? ' on' : ''}" data-f="${k}" aria-pressed="${filter === k}">${t}</button>`).join('');
+    const dif = P.lines.filter(differ).length;
+    $('#txChips').innerHTML = [['all', `ทั้งหมด ${P.lines.length}`], ['chk', `ควรฟังซ้ำ ${chk}`], ...(dif || filter === 'dif' ? [['dif', `ได้ยินไม่ตรงกัน ${dif}`]] : []), ...(mk ? [['mark', `📌 ที่ปักไว้ ${mk}`]] : [])].map(([k, t]) => `<button type="button" class="chip${filter === k ? ' on' : ''}" data-f="${k}" aria-pressed="${filter === k}">${t}</button>`).join('');
     const h = P.lines.map((l, i) => match(l, i) ? rowHtml(l, i) : '').join('');
     const tip = LS.get('txTip', 0) ? '' : '<p class="tx-tip">แตะเวลาเพื่อฟังตรงนั้น · แตะข้อความเพื่อแก้หรือเก็บเป็นงาน <button type="button" class="mini" data-tx="tip">เข้าใจแล้ว</button></p>';
-    $('#txBody').innerHTML = h ? tip + h : filter === 'chk' && !$('#txFind').value ? '<div class="tx-wait"><b>ตรวจครบทุกจุดแล้ว</b><p>กลับไปหน้าบันทึกเพื่อทำร่างรายงานได้เลย</p></div>' : '<div class="tx-wait"><p>ไม่เจอบรรทัดที่ตรง</p></div>';
+    $('#txBody').innerHTML = h ? tip + h : rev() && !$('#txFind').value ? '<div class="tx-wait"><b>ตรวจครบทุกจุดแล้ว</b><p>กลับไปหน้าบันทึกเพื่อทำร่างรายงานได้เลย</p></div>' : '<div class="tx-wait"><p>ไม่เจอบรรทัดที่ตรง</p></div>';
   }
+  const rev = () => filter === 'chk' || filter === 'dif';   // โหมดไล่ตรวจ
   const row = i => { const el = $('#txBody').querySelector(`.tx-l[data-i="${i}"]`); if (el) el.outerHTML = rowHtml(P.lines[i], i); };
   function setEdit(i) {
     const was = edit;
@@ -62,7 +69,7 @@
     load();
   };
   async function load() {
-    const my = ses, a = A; clearTimeout(poll); wait('<p>กำลังเปิดผลถอด…</p>');
+    const my = ses, a = A, note = m; clearTimeout(poll); wait('<p>กำลังเปิดผลถอด…</p>');
     try {
       const [r, f] = await Promise.all([api('audio_tx', { name: a.tibd.name, at: a.tibd.at, edit: a.tx || '' }), api('tx_fixes', {}).catch(() => ({ fixes: [] }))]);
       if (my !== ses) return;
@@ -74,54 +81,77 @@
         poll = setTimeout(() => { if (my === ses && $('#txDlg').open) load(); }, 60000);
         return;
       }
+      const M = r.mics && Array.isArray(r.mics.tracks) ? r.mics : null, own = a.id === 'mics' ? a.ids.map(id => note.audio.find(x => x.id === id)) : [a];
+      T = M && M.tracks.length === own.length ? M.tracks.map((t, i) => ({ a: own[i], segs: t.segs, matched: t.matched })) : [{ a: own[0], segs: [[0, 0, 1e7]], matched: true }];
+      mi = M && T.length > 1 ? M.main || 0 : 0; if (!T[mi].a) mi = Math.max(0, T.findIndex(t => t.a));
+      alts = {}; if (M) (M.alts || []).forEach(x => { (alts[x.t] = alts[x.t] || []).push(x); });
       fixes = f.fixes || []; P = MREC.parse(r.text);
       if (!P.lines.length) { P = null; return wait('<b>ไม่มีข้อความในผลถอด</b><p>เสียงอาจเงียบหรือเบาเกินไป ลองเปิดฟังไฟล์ใน Drive</p>'); }
       if (!r.edited) P.lines = MREC.unloop(P.lines).map(l => Object.assign(l, { x: MREC.applyFixes(l.x, fixes) }));   // ฉบับแก้แล้วไม่แตะซ้ำ
       const ok = new Set(a.ok || []); P.lines.forEach(l => { if (ok.has(l.t)) l.ok = 1; });
-      marks = MREC.markLines(P.lines, a.marks);
-      $('#txFind').hidden = false; $('#txPlay').hidden = false; $('#txFix').hidden = false; state('');
-      $('#txSeek').max = Math.max(1, a.dur || P.dur); $('#txTime').textContent = MREC.short(0);
+      if (a.id === 'mics') a.dur = P.dur;
+      marks = MREC.markLines(P.lines, MREC.midMarks(T, T.map(t => (t.a || {}).marks || [])));
+      const lost = T.filter(t => !t.matched).length; if (lost) state(`มี ${lost} ไฟล์ที่ไม่เจอช่วงซ้ำกัน วางต่อกันตามลำดับ`);
+      $('#txFind').hidden = false; $('#txPlay').hidden = false; $('#txFix').hidden = false; state(''); micBtn();
+      $('#txSeek').max = Math.max(1, T.length > 1 ? P.dur : a.dur || P.dur); $('#txTime').textContent = MREC.short(0);
       renderAll();
     } catch (e) { if (my === ses) wait(`<b>เปิดผลถอดไม่สำเร็จ</b><p>${esc(e.message)}</p>`, true); }
   }
 
   /* ---------- เสียง ---------- */
-  function dropAudio() { au.pause(); au.removeAttribute('src'); au.load(); if (url) URL.revokeObjectURL(url); url = ''; loading = null; $('#txSeek').value = 0; }
+  function dropAudio() { au.pause(); au.removeAttribute('src'); au.load(); urls.forEach(u => u && URL.revokeObjectURL(u)); urls = []; url = ''; loading = null; lastG = 0; $('#txSeek').value = 0; }
+  const covers = (i, g) => !!T[i].a && MREC.toFile(T[i].segs, g) !== null, midNow = () => MREC.toMid(T[mi].segs, au.currentTime);
+  function micBtn() { $('#txMic').hidden = T.length < 2; $('#txMic').textContent = `เครื่อง ${mi + 1}`; $('#txMic').setAttribute('aria-label', `กำลังฟังเครื่อง ${mi + 1} จาก ${T.length} แตะเพื่อสลับ`); }
+  function useMic(i) { if (i === mi) return; au.pause(); mi = i; url = ''; loading = null; micBtn(); }
   function ready() {
     if (url) return Promise.resolve(true);
     const my = ses;
     return loading || (loading = (async () => {
-      state('กำลังโหลดเสียง…');
-      const b = await mAudioBlob(A, p => { if (my === ses) state(`กำลังโหลดเสียง ${p}%`); }, () => my === ses);
-      if (!b || my !== ses) return false;
-      url = URL.createObjectURL(b); au.src = url;
+      const k = mi; if (!T[k].a) throw new Error('ไม่มีไฟล์เสียงนี้ในบันทึกแล้ว');
+      if (!urls[k]) state('กำลังโหลดเสียง…');
+      const b = urls[k] ? null : await mAudioBlob(T[k].a, p => { if (my === ses && k === mi) state(`กำลังโหลดเสียง ${p}%`); }, () => my === ses && k === mi);
+      if (my !== ses || k !== mi || (!b && !urls[k])) return false;
+      url = urls[k] = urls[k] || URL.createObjectURL(b); au.src = url; au.playbackRate = au.defaultPlaybackRate;
       await new Promise((ok, no) => { au.onloadedmetadata = ok; au.onerror = () => no(new Error('เครื่องนี้เล่นไฟล์เสียงแบบนี้ไม่ได้ เปิดฟังใน Drive แทน')); });
       // ไฟล์ที่อัดในเบราว์เซอร์ไม่มีความยาวในหัวไฟล์ ต้องเลื่อนไปท้ายหนึ่งครั้งถึงจะกระโดดได้
       if (!isFinite(au.duration)) await new Promise(ok => { const t = setTimeout(ok, 4000); au.ondurationchange = () => { if (isFinite(au.duration)) { clearTimeout(t); au.ondurationchange = null; ok(); } }; au.currentTime = 1e7; });
       if (my !== ses) return false;
-      if (isFinite(au.duration)) $('#txSeek').max = Math.max(1, Math.ceil(au.duration));
+      if (T.length < 2 && isFinite(au.duration)) $('#txSeek').max = Math.max(1, Math.ceil(au.duration));
       state(''); return true;
-    })().catch(e => { if (my === ses) { state(''); showTx(e.message); if (url) URL.revokeObjectURL(url); url = ''; } return false; }).finally(() => { if (my === ses) loading = null; }));
+    })().catch(e => { if (my === ses) { state(''); showTx(e.message); if (url) URL.revokeObjectURL(url); urls[mi] = ''; url = ''; } return false; }).finally(() => { if (my === ses) loading = null; }));
   }
   const showTx = t => { state('⚠️ ' + t); };
   /** โหมดควรฟังซ้ำ: เล่นเฉพาะจุดนั้นแล้วหยุดเอง */
   let stopAt = 0;
-  function playLine(i) { const n = P.lines[i + 1]; playAt(P.lines[i].t - (filter === 'chk' ? 1 : 0)).then(() => { stopAt = filter === 'chk' ? (n ? Math.min(n.t, P.lines[i].t + 20) + 1 : 0) : 0; }); }
-  async function playAt(t) { stopAt = 0; if (!(await ready())) return; if (t != null) au.currentTime = Math.max(0, t); try { await au.play(); } catch (e) { state('กด ▶ เพื่อเล่น'); } }
+  function playLine(i) { const n = P.lines[i + 1]; playAt(P.lines[i].t - (rev() ? 1 : 0)).then(() => { stopAt = rev() ? (n ? Math.min(n.t, P.lines[i].t + 20) + 1 : 0) : 0; }); }
+  async function playAt(t) { stopAt = 0; if (!P) return;
+    if (t != null) { t = Math.max(0, t); if (!covers(mi, t)) { const k = T.findIndex((x, i) => covers(i, t)); if (k >= 0) useMic(k); } }   // เครื่องนี้ไม่ได้อัดตอนนั้น = ใช้อีกเครื่อง
+    const k = mi; if (!(await ready()) || k !== mi) return;
+    if (t != null) { const f = MREC.toFile(T[mi].segs, t); au.currentTime = f === null ? Math.min(t, au.duration || t) : f; lastG = t; } try { await au.play(); } catch (e) { state('กด ▶ เพื่อเล่น'); } }
   au.addEventListener('play', () => { $('#txGo').textContent = '⏸'; $('#txGo').setAttribute('aria-label', 'หยุด'); });
   au.addEventListener('pause', () => { $('#txGo').textContent = '▶'; $('#txGo').setAttribute('aria-label', 'เล่น'); });
+  // ไฟล์นี้จบก่อน แต่อีกเครื่องยังอัดต่อ = เล่นต่อจากอีกเครื่อง
+  au.addEventListener('ended', () => { if (!P || T.length < 2 || stopAt) return; const g = lastG + 0.6, k = T.findIndex((x, i) => i !== mi && covers(i, g)); if (k >= 0) { useMic(k); playAt(g); } });
   au.addEventListener('timeupdate', () => {
     if (!P || !url) return;
-    if (stopAt && au.currentTime >= stopAt) { stopAt = 0; au.pause(); }
-    if (document.activeElement !== $('#txSeek')) $('#txSeek').value = Math.floor(au.currentTime);
-    $('#txTime').textContent = MREC.short(au.currentTime);
-    const i = MREC.lineAt(P.lines, au.currentTime); if (i === cur) return;
+    const g = midNow();
+    if (!au.paused && T.length > 1 && g - lastG > 1.5) { const k = T.findIndex((x, i) => i !== mi && covers(i, lastG + 0.5)); if (k >= 0 && !covers(mi, lastG + 0.5)) { const to = lastG + 0.3; useMic(k); playAt(to); return; } }
+    lastG = g;
+    if (stopAt && g >= stopAt) { stopAt = 0; au.pause(); }
+    if (document.activeElement !== $('#txSeek')) $('#txSeek').value = Math.floor(g);
+    $('#txTime').textContent = MREC.short(g);
+    const i = MREC.lineAt(P.lines, g); if (i === cur) return;
     const q = n => $('#txBody').querySelector(`.tx-l[data-i="${n}"]`), a = q(cur), b = q(i); cur = i;
     if (a) a.classList.remove('now');
     if (b) { b.classList.add('now'); if (!au.paused && edit < 0) b.scrollIntoView({ block: 'nearest' }); }
   });
-  $('#txGo').addEventListener('click', () => { if (url && !au.paused) au.pause(); else playAt(url ? null : +$('#txSeek').value); });
-  $('#txRew').addEventListener('click', () => playAt((url ? au.currentTime : +$('#txSeek').value) - 5));
+  $('#txGo').addEventListener('click', () => { if (url && !au.paused) au.pause(); else playAt(url && au.src === url && au.readyState ? null : +$('#txSeek').value); });
+  $('#txMic').addEventListener('click', () => {
+    const g = url ? midNow() : +$('#txSeek').value, on = url && !au.paused, L = T.map((x, i) => (mi + 1 + i) % T.length).filter(i => i !== mi && covers(i, g));
+    if (!L.length) return state('อีกเครื่องไม่ได้อัดช่วงนี้');
+    useMic(L[0]); state(''); if (on) playAt(g); else $('#txSeek').value = Math.floor(g);
+  });
+  $('#txRew').addEventListener('click', () => playAt((url ? midNow() : +$('#txSeek').value) - 5));
   $('#txSeek').addEventListener('change', e => playAt(+e.target.value));
   $('#txRate').addEventListener('click', () => { const L = [1, 1.25, 1.5, 2, 0.75], r = L[(L.indexOf(au.playbackRate) + 1) % L.length]; au.defaultPlaybackRate = au.playbackRate = r; $('#txRate').textContent = r + 'x'; });
 
@@ -159,20 +189,21 @@
     if (b.dataset.tx === 'play') return playLine(i);
     if (b.dataset.tx === 'edit') return setEdit(i);
     if (b.dataset.tx === 'okay') { ok(l); return next(i); }
+    if (b.dataset.tx === 'alt') { ta.value = alts[l.t][+b.dataset.n].x; ta.focus(); return; }
     if (b.dataset.tx === 'cancel') { edit = -1; return row(i); }
     if (b.dataset.tx === 'pick') { if (keep(i, ta.value)) { pick(b.dataset.k, P.lines[i]); edit = -1; row(i); } return; }
     if (b.dataset.tx === 'save' && keep(i, ta.value)) { edit = -1; next(i); }
   });
   /** ตรวจจุดนี้เสร็จ: โหมดควรฟังซ้ำ = เอาออกจากรายการ ถ้ากำลังฟังไล่อยู่ เล่นจุดถัดไปให้เลย */
   function next(i) {
-    chips(); if (filter !== 'chk') return row(i);
+    chips(); if (!rev()) return row(i);
     const el = $('#txBody').querySelector(`.tx-l[data-i="${i}"]`), nx = el && el.nextElementSibling;
     if (el) el.remove();
     if (!$('#txBody').querySelector('.tx-l')) { au.pause(); return renderAll(); }
     if (nx && nx.dataset.i && url) playLine(+nx.dataset.i);
   }
-  function chips() { const c = $('#txChips').querySelector('[data-f="chk"]'); if (c) c.textContent = `ควรฟังซ้ำ ${P.lines.filter(l => MREC.flag(l)).length}`; }
-  $('#txChips').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; setEdit(-1); filter = b.dataset.f; renderAll(); $('#txBody').scrollTop = 0; if (filter === 'chk') { au.pause(); state(''); } });
+  function chips() { const q = k => $('#txChips').querySelector(`[data-f="${k}"]`); if (q('chk')) q('chk').textContent = `ควรฟังซ้ำ ${P.lines.filter(l => MREC.flag(l)).length}`; if (q('dif')) q('dif').textContent = `ได้ยินไม่ตรงกัน ${P.lines.filter(differ).length}`; }
+  $('#txChips').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; setEdit(-1); filter = b.dataset.f; renderAll(); $('#txBody').scrollTop = 0; if (rev()) { au.pause(); state(''); } });
   let ft = 0; $('#txFind').addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(() => { if (P) { setEdit(-1); renderAll(); } }, 200); });
   $('#txAsk').addEventListener('click', async e => {
     const b = e.target.closest('[data-fx]'); if (!b) return;
@@ -194,7 +225,7 @@
   $('#txDlg').addEventListener('keydown', e => {
     if (!P || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); $('#txGo').click(); }
-    if (url && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); au.currentTime = Math.max(0, au.currentTime + (e.key === 'ArrowLeft' ? -5 : 5)); }
+    if (url && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); playAt(midNow() + (e.key === 'ArrowLeft' ? -5 : 5)); }
   });
 
   async function close() { if (P) setEdit(-1); au.pause(); if (dirty) await save(); if (dirty && !confirm('ที่แก้ยังบันทึกไม่ได้ (เน็ตอาจหลุด) ออกแล้วส่วนที่แก้ล่าสุดจะหาย ออกเลยไหม?')) return; dirty = false; ses++; clearTimeout(timer); clearTimeout(poll); dropAudio(); $('#txDlg').close(); }
@@ -207,7 +238,7 @@
     if (!m.todos.length && !m.decs.length && !m.sections.length && !m.asks.length) return toast('ยังไม่มีงาน ข้อตกลง หรือหัวข้อในบันทึกนี้');
     if ((m.arc || {}).minute && !confirm('ทำร่างใหม่ทับร่างเดิม?')) return;
     const L = m.audio || [], used = [...m.todos, ...m.decs].some(x => x.at != null);
-    m.arc = Object.assign({}, m.arc || {}, { minute: MREC.draft(m, { dur: L.length === 1 ? L[0].dur : 0, audio: used }) });
+    m.arc = Object.assign({}, m.arc || {}, { minute: MREC.draft(m, { dur: m.mics && m.mics.dur ? m.mics.dur : L.length === 1 ? L[0].dur : 0, audio: used }) });
     mRenderArc(); mDirty(true); $('#mArcPrev').scrollIntoView({ block: 'start', behavior: 'smooth' });
   });
 })();

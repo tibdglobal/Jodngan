@@ -118,6 +118,13 @@
       source_note: o.audio ? 'จัดทำจากข้อความที่คนเลือกจากผลถอดเสียงอัตโนมัติและบันทึกในแอปจดงาน ไม่ใช้ AI เรียบเรียง' : 'จัดทำจากบันทึกในแอปจดงาน ไม่ใช้ AI เรียบเรียง', recorder: o.by || '', next_meeting: '' };
   }
 
-  const API = { hms, short, parse, format, unloopText, unloop, flag, applyFixes, okFix, guessFix, lineAt, markLines, MARK, meter, draft };
+  /** หลายเครื่องอัดประชุมเดียวกัน: segs = [[เวลากลาง, เวลาในไฟล์, ยาว], ...] จาก autotx/align.py
+   *  toFile = เวลากลาง → เวลาในไฟล์ (null = เครื่องนี้ไม่ได้อัดตอนนั้น) · toMid = กลับทาง */
+  const toFile = (segs, g) => { for (const [a, f, n] of segs) if (g >= a && g < a + n) return f + g - a; return null; };
+  const toMid = (segs, x) => { let best = null; for (const [a, f, n] of segs) { if (x >= f && x < f + n) return a + x - f; const d = x < f ? f - x : x - f - n; if (!best || d < best.d) best = { d, g: x < f ? a : a + n }; } return best ? best.g : x; };
+  /** หมุดที่กดบนแต่ละเครื่อง → เวลากลาง เรียงตามเวลา */
+  const midMarks = (tracks, marksOf) => tracks.flatMap((t, i) => (marksOf[i] || []).map(k => ({ t: toMid(t.segs, k.t), k: k.k }))).sort((a, b) => a.t - b.t);
+
+  const API = { toFile, toMid, midMarks, hms, short, parse, format, unloopText, unloop, flag, applyFixes, okFix, guessFix, lineAt, markLines, MARK, meter, draft };
   if (typeof module === 'object' && module.exports) module.exports = API; else root.MREC = API;
 })(typeof self !== 'undefined' ? self : this);

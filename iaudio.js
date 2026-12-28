@@ -41,9 +41,10 @@
         <div class="au-marks">${Object.entries(MREC.MARK).map(([k, v]) => `<button type="button" class="mini" data-mark="${k}">${v[0]} ${v[1]}</button>`).join('')}<small id="auMarkN">กดตอนมีเรื่องสำคัญ จะได้หาเจอเร็ว</small></div>
       </div>
       <div id="auList" class="au-list"></div>
+      <div id="auSet" class="au-set" hidden></div>
       <div class="c-btns" id="auBtns">
         <button type="button" class="mini" id="auStart">🔴 อัดเสียง</button>
-        <button type="button" class="mini" id="auFile">📁 อัปไฟล์เสียง</button>
+        <button type="button" class="mini" id="auFile">📁 เพิ่มไฟล์เสียง</button>
       </div>
       <div class="au-opt" id="auOpt">
         <label class="au-sel" id="auMicL" hidden>ไมค์ <select id="auMic"></select></label>
@@ -66,7 +67,7 @@
     $('#auList').innerHTML = list.map((a, i) => `<div class="au-it">
         <a class="au-play" href="${esc(a.url)}" target="_blank" rel="noopener" title="เปิดฟังใน Drive">▶</a>
         <div class="au-tx"><b>${esc(a.name)}</b><small>${[a.dur ? '⏱ ' + fmtDur(a.dur) : '', a.size ? fmtSize(a.size) : '', (a.marks || []).length ? '📌 ปักไว้ ' + a.marks.length : '', a.tibd ? '🎧 ส่งถอดเสียงแล้ว' : ''].filter(Boolean).join(' · ')}</small></div>
-        ${a.tibd ? `<button type="button" class="mini" data-au="tx" data-i="${i}">📝 ผลถอด</button>` : `<button type="button" class="mini" data-au="tibd" data-i="${i}" title="ส่งสำเนาให้ระบบถอดเสียง TIBD">🎧 ถอดเสียง</button>`}
+        ${a.tibd && a.tibd.set ? '' : a.tibd ? `<button type="button" class="mini" data-au="tx" data-i="${i}">📝 ผลถอด</button>` : `<button type="button" class="mini" data-au="tibd" data-i="${i}" title="ส่งสำเนาให้ระบบถอดเสียง TIBD">🎧 ถอดเสียง</button>`}
         <button type="button" class="mini au-x" data-au="rm" data-i="${i}" aria-label="เอาเสียงออก">✕</button>
       </div>`).join('') + mine.map(p => {
         const pct = p.size ? Math.floor((p.offset || 0) / p.size * 100) : 0;
@@ -77,6 +78,13 @@
         ${p.status !== 'rec' && !busy[p.id] ? `<button type="button" class="mini" data-au="up" data-id="${p.id}">⟳ อัปต่อ</button><button type="button" class="mini au-x" data-au="drop" data-id="${p.id}" aria-label="ทิ้งไฟล์นี้">✕</button>` : ''}
       </div>`;
       }).join('');
+    // หลายไฟล์ในบันทึกเดียว: ให้เลือกรวมเป็นประชุมเดียว เริ่มไม่พร้อมกันหรือยาวไม่เท่ากันก็ได้
+    const S = m.mics, now = list.map(a => a.id).join(), stale = S && S.ids.join() !== now;
+    $('#auSet').hidden = list.length < 2 && !S;
+    $('#auSet').innerHTML = S ? `<p><b>รวมเป็นประชุมเดียวแล้ว ${S.ids.length} ไฟล์</b><small>${stale ? 'รายการไฟล์เปลี่ยนไปแล้ว กดรวมใหม่เพื่อใช้ไฟล์ล่าสุด' : 'ระบบจะจับคู่เวลาให้เอง และใช้ทุกไฟล์ช่วยกันฟัง'}</small></p>
+        <div class="c-btns"><button type="button" class="mini tx-ok" data-au="settx">📝 ผลถอดรวม</button>${stale && list.length > 1 ? `<button type="button" class="mini" data-au="set">รวมใหม่ ${list.length} ไฟล์</button>` : ''}</div>`
+      : `<p><b>มีเสียง ${list.length} ไฟล์</b><small>ถ้าเป็นประชุมเดียวกัน รวมให้ระบบเทียบกันได้ เริ่มไม่พร้อมกันหรืออัดไม่ครบก็ได้</small></p>
+        <div class="c-btns"><button type="button" class="mini tx-ok" data-au="set">รวมและเทียบ ${list.length} ไฟล์</button></div>`;
     $('#auHint').hidden = !!(list.length || mine.length || rec);
     $('#auStart').hidden = !!rec;
     $('#mMic').classList.toggle('on', !!rec);
@@ -99,7 +107,7 @@
   /* ---------- อัดเสียง ---------- */
   async function start() {
     if (rec) return;
-    if (!navigator.mediaDevices || !window.MediaRecorder) return showStatus('เครื่องนี้อัดเสียงในแอปไม่ได้ ใช้ 📁 อัปไฟล์เสียงแทน');
+    if (!navigator.mediaDevices || !window.MediaRecorder) return showStatus('เครื่องนี้อัดเสียงในแอปไม่ได้ ใช้ 📁 เพิ่มไฟล์เสียงแทน');
     let stream, tab = null, ac = null, out;
     // ปิด autoGainControl: ระบบเร่งเสียงเองตอนห้องเงียบ ทำให้เสียงพัดลม/เสียงห้องดังขึ้นมาและเสียงพูดดังจนแตก ไม่เหมาะกับการถอดเสียง
     const want = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
@@ -273,7 +281,7 @@
           try { const q = await api('audio_chunk', { session: p.session, total: p.size, probe: 1 }); if (q.done) file = q.file; else p.offset = q.next; } catch (e) {}
         }
       }
-      attach(p.mid, { id: file.id, name: p.name, url: file.url, mime: p.mime, size: file.size || p.size, dur: p.dur || 0, at: p.at, marks: p.marks || [] });
+      attach(p.mid, { id: file.id, name: p.name, url: file.url, mime: p.mime, size: file.size || p.size, dur: p.dur || 0, at: p.at, rec: p.id.startsWith('au') ? 1 : 0, marks: p.marks || [] });
       if (files[p.id]) await delRec(p.id).catch(() => {});
       else await putRec(Object.assign(stripFile(p), { status: 'kept', drive: file.id, keptAt: Date.now(), session: '' })).catch(() => {});
       delete files[p.id];
@@ -291,6 +299,7 @@
     if (m && mId === mid) {
       if (!Array.isArray(m.audio)) m.audio = [];
       m.audio.push(a); render(); mDirty(true);
+      if (m.audio.length > 1) return toast('มีเสียงหลายไฟล์แล้ว ถ้าเป็นประชุมเดียวกัน กด "รวมและเทียบ"');
       if ($('#auAuto').checked) sendTibd(a, true).catch(err => showStatus('ส่งถอดเสียงไม่สำเร็จ: ' + err.message + ' · กด 🎧 ถอดเสียง ได้'));
       return;
     }
@@ -304,10 +313,12 @@
   }
 
   async function addFile() {
-    const [f] = await pickFiles(false, AUDIO_ACCEPT);
-    if (!f) return;
+    for (const f of await pickFiles(true, AUDIO_ACCEPT)) addOne(f);
+  }
+  let seq = 0;
+  function addOne(f) {
     if (!/^(audio|video)\//.test(f.type) && !/\.(m4a|mp3|wav|aac|ogg|opus|amr|3gp|wma|flac|webm|mp4)$/i.test(f.name)) return showStatus('ไฟล์นี้ไม่ใช่ไฟล์เสียง');
-    const id = 'af' + Date.now().toString(36);
+    const id = 'af' + Date.now().toString(36) + (seq++).toString(36);
     const mime = f.type || ({ m4a: 'audio/mp4', mp3: 'audio/mpeg', wav: 'audio/wav', aac: 'audio/aac', ogg: 'audio/ogg', opus: 'audio/ogg', amr: 'audio/amr', flac: 'audio/flac' }[(f.name.split('.').pop() || '').toLowerCase()] || 'audio/mpeg');
     const p = { id, mid: mId, name: f.name, mime, size: f.size, dur: 0, at: new Date().toISOString(), status: 'ready', offset: 0 };
     files[id] = f; pend.push(p); render();
@@ -322,6 +333,22 @@
   $('#auStop').addEventListener('click', stop);
   $('#auFile').addEventListener('click', addFile);
   $('#mMic').addEventListener('click', () => rec ? stop() : start());
+  $('#auSet').addEventListener('click', async e => {
+    const b = e.target.closest('[data-au]'); if (!b) return;
+    if (b.dataset.au === 'settx') return window.mTxOpen && mTxOpen(Object.assign(m.mics, { id: 'mics', dur: 0 }));
+    if (pend.some(p => p.mid === mId)) return toast('รอไฟล์เสียงอัปขึ้นให้ครบก่อน');
+    if (m.mics && m.mics.tx && !confirm('รวมใหม่แล้วที่แก้ไว้ในผลถอดรวมชุดเดิมจะไม่ตามมา ทำต่อไหม?')) return;
+    const L = m.audio.slice(0, 6), note = m;
+    if (m.audio.length > 6) toast('รวมได้ครั้งละไม่เกิน 6 ไฟล์ ใช้ 6 ไฟล์แรก');
+    b.disabled = true; b.textContent = 'กำลังส่ง…';
+    try {
+      // เวลาเริ่มเชื่อได้เฉพาะไฟล์ที่อัดในแอป ไฟล์ที่อัปมารู้แค่เวลาอัป
+      const r = await api('audio_set', { name: baseName(), files: L.map(a => ({ id: a.id, name: a.name, copy: (a.tibd || {}).id || '', start: a.rec ? Date.parse(a.at) / 1000 : null })) });
+      note.mics = { ids: L.map(a => a.id), name: r.name, tibd: { name: r.name, at: r.at } };
+      L.forEach((a, i) => { if (!a.tibd) a.tibd = { id: r.files[i].id, name: r.files[i].name, at: r.at, set: 1 }; });
+      if (m === note) { render(); mDirty(true); toast('ส่งแล้ว ถอดเสร็จกด 📝 ผลถอดรวม'); }
+    } catch (err) { showStatus('รวมไฟล์ไม่สำเร็จ: ' + err.message); render(); }
+  });
   $('#auList').addEventListener('click', async e => {
     const b = e.target.closest('[data-au]');
     if (!b) return;

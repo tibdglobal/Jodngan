@@ -189,6 +189,7 @@ function doPost(e) {
       case 'audio_chunk': return json_({ ok: true, ...audioChunk_(body) });
       case 'audio_tibd':  return json_({ ok: true, copy: audioToTibd_(body) });
       case 'audio_tx':    return json_({ ok: true, ...audioTx_(body) });   // 📝 ผลถอดเสียง (MeetRec.gs)
+      case 'audio_set':   return json_({ ok: true, ...audioSet_(body) });
       case 'audio_part':  return json_({ ok: true, ...audioPart_(body) });
       case 'audio_tx_save': return json_({ ok: true, ...audioTxSave_(body) });
       case 'tx_fixes':    return json_({ ok: true, ...txFixes_(body) });

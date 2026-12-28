@@ -1,6 +1,7 @@
 /* ===================== 📝 ผลถอดเสียงประชุม → กลับมาอ่าน ฟัง แก้ ในแอป =====================
  * ทุกคำสั่งทำนอกล็อก ไม่แตะชีต ไม่ส่งข้อความหรือเสียงให้ AI
  * audio_tx {name, copy, at, edit}  → {state:'done', text, file, edited} | {state:'run', pct} | {state:'queue', n} | {state:'wait', on}
+ * audio_set {name, files:[{id, name, copy, start}]} → {name, at, files} หลายเครื่องอัดประชุมเดียวกัน ให้ตัวถอดจับคู่เวลาและรวมเป็นผลเดียว
  * audio_part {id, offset}    → {data, next, total} เสียงทีละ 4 MB สำหรับเครื่องที่ไม่ได้อัดเอง
  * audio_tx_save {name, id, text} → {id} ฉบับแก้เก็บเป็นไฟล์ใหม่ ไม่ทับไฟล์จากตัวถอด
  * tx_fixes {} / {add:{a,b}} / {rm:a} → {fixes}
@@ -17,18 +18,41 @@ function txRead_(f) { return f.getBlob().getDataAsString('UTF-8'); }
 /** ไฟล์นี้อยู่ในโฟลเดอร์นั้นจริงไหม (กันใช้คำสั่งนี้อ่านไฟล์อื่นในไดรฟ์) */
 function txIn_(f, folderId) { const it = f.getParents(); while (it.hasNext()) if (it.next().getId() === folderId) return true; return false; }
 
+function txNewest_(name, since) {
+  const it = txFolder_().getFilesByName(name); let best = null;
+  while (it.hasNext()) { const f = it.next(); if (!f.isTrashed() && f.getDateCreated().getTime() >= since - 60000 && (!best || f.getDateCreated() > best.getDateCreated())) best = f; }
+  return best;
+}
+/** ข้อมูลจับคู่เวลาของแต่ละเครื่อง + ข้อความที่ฟังซ้ำ · ไม่มีหรืออ่านไม่ได้ = null ยังอ่านผลถอดได้ */
+function txMics_(p, since) { try { const f = txNewest_('ถอดเสียง ' + txStem_(p.name) + '.mics.json', since); return f ? JSON.parse(txRead_(f)) : null; } catch (e) { return null; } }
+
+function audioSet_(p) {
+  const L = (Array.isArray(p.files) ? p.files : []).slice(0, 6), destId = props.getProperty('MEET_AUDIO_ID');
+  if (L.length < 2) throw new Error('ต้องมีเสียงอย่างน้อย 2 ไฟล์');
+  if (!destId) throw new Error('ยังไม่ได้ตั้งโฟลเดอร์ไฟล์เสียงของระบบถอดเสียง');
+  const dir = DriveApp.getFolderById(destId), stem = audioName_(p.name);
+  const files = L.map(f => {
+    let c = null;   // เคยส่งไปแล้วและยังอยู่ = ใช้ตัวเดิม ไม่คัดลอกซ้ำ
+    if (f.copy) try { const o = DriveApp.getFileById(String(f.copy)); if (!o.isTrashed() && txIn_(o, destId)) c = { id: o.getId(), name: o.getName() }; } catch (e) {}
+    if (!c) c = audioToTibd_({ id: f.id, name: f.name });
+    return { id: c.id, name: c.name, start: Number(f.start) || null };
+  });
+  let name = stem;
+  for (let i = 2; i < 50 && (dir.getFilesByName('ชุดเสียง ' + name + '.json').hasNext() || txFolder_().getFilesByName('ถอดเสียง ' + name + '.txt').hasNext()); i++) name = stem + ' (' + i + ')';
+  dir.createFile(Utilities.newBlob(JSON.stringify({ name: name, files: files.map(f => ({ name: f.name, start: f.start })) }), 'application/json', 'ชุดเสียง ' + name + '.json'));
+  return { name: name, at: new Date().toISOString(), files: files };
+}
+
 function audioTx_(p) {
-  const mine = audioFolder_().getId();
+  const mine = audioFolder_().getId(), since = Date.parse(p.at || '') || 0;
   if (p.edit) {   // มีฉบับแก้แล้ว = เปิดฉบับแก้ · ถูกลบไปแล้ว = กลับไปใช้ฉบับจากตัวถอด
-    try { const f = DriveApp.getFileById(String(p.edit)); if (!f.isTrashed() && txIn_(f, mine)) return { state: 'done', text: txRead_(f), file: f.getId(), edited: true }; } catch (e) {}
+    try { const f = DriveApp.getFileById(String(p.edit)); if (!f.isTrashed() && txIn_(f, mine)) return { state: 'done', text: txRead_(f), file: f.getId(), edited: true, mics: txMics_(p, since) }; } catch (e) {}
   }
   const stem = txStem_(p.name), dir = txFolder_();
   if (!stem) throw new Error('ไม่รู้ชื่อไฟล์เสียง');
   // ชื่อซ้ำ: เอาเฉพาะไฟล์ผลที่เกิดหลังส่งเสียงไปถอด กันหยิบผลของการประชุมอื่นที่ชื่อเดียวกัน
-  const since = Date.parse(p.at || '') || 0, it = dir.getFilesByName('ถอดเสียง ' + stem + '.txt');
-  let best = null;
-  while (it.hasNext()) { const f = it.next(); if (!f.isTrashed() && f.getDateCreated().getTime() >= since - 60000 && (!best || f.getDateCreated() > best.getDateCreated())) best = f; }
-  if (best) return { state: 'done', text: txRead_(best), file: best.getId(), edited: false };
+  const best = txNewest_('ถอดเสียง ' + stem + '.txt', since);
+  if (best) return { state: 'done', text: txRead_(best), file: best.getId(), edited: false, mics: txMics_(p, since) };
   let st = null;
   try { const s = dir.getFilesByName(TX_STATUS); if (s.hasNext()) st = JSON.parse(txRead_(s.next())); } catch (e) {}
   if (st && txStem_(st.file) === stem) return { state: 'run', pct: Number(st.pct) || 0, seen: st.at || '' };
