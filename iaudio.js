@@ -12,9 +12,11 @@
   const db = () => dbp || (dbp = new Promise((ok, no) => {
     const r = indexedDB.open('jodkrob-audio', 1);
     r.onupgradeneeded = () => { r.result.createObjectStore('recs', { keyPath: 'id' }); r.result.createObjectStore('parts', { keyPath: ['rid', 'n'] }); };
-    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+    r.onsuccess = () => { const d = r.result; d.onclose = () => { dbp = null; }; d.onversionchange = () => { d.close(); dbp = null; }; ok(d); }; r.onerror = () => { dbp = null; no(r.error); };
   }));
-  const tx = async (store, mode, fn) => { const d = await db(); return new Promise((ok, no) => { const t = d.transaction(store, mode); const out = fn(t.objectStore(store)); t.oncomplete = () => ok(out && 'result' in out ? out.result : out); t.onerror = () => no(t.error); }); };
+  /** Safari ชอบตัดการเชื่อมต่อที่เก็บหลังสลับแอป: ล้มครั้งแรก = เปิดใหม่แล้วลองอีกครั้ง */
+  const tx1 = async (store, mode, fn) => { const d = await db(); return new Promise((ok, no) => { const t = d.transaction(store, mode); const out = fn(t.objectStore(store)); t.oncomplete = () => ok(out && 'result' in out ? out.result : out); t.onerror = t.onabort = () => no(t.error || new Error('ที่เก็บในเครื่องเขียนไม่ได้')); }); };
+  const tx = (store, mode, fn) => tx1(store, mode, fn).catch(() => { dbp = null; return tx1(store, mode, fn); });
   const putRec = r => tx('recs', 'readwrite', s => s.put(r));
   const getRecs = () => tx('recs', 'readonly', s => s.getAll());
   const putPart = (rid, n, blob) => tx('parts', 'readwrite', s => s.put({ rid, n, blob }));
@@ -58,6 +60,7 @@
   let pend = [];            // ไฟล์ที่ยังอัปไม่เสร็จของบันทึกนี้ [{id, name, size, dur, status, offset, err, busy, file?}]
   const files = {};         // id → File (อัปจากเครื่อง ไม่เก็บลง IndexedDB)
   const busy = {};          // id → true ระหว่างอัป
+  const mem = {};           // id → [{n, blob}] ท่อนที่ยังเขียนลงเครื่องไม่ได้ ถือไว้ในหน่วยความจำ
   let rec = null;           // { mr, stream, id, mid, t0, acc, paused, n, timer, wake }
 
   function render() {
@@ -97,12 +100,25 @@
     try {
       const all = await getRecs();
       all.filter(r => r.status === 'kept' && Date.now() - (r.keptAt || 0) > KEEP_MS).forEach(r => delRec(r.id).catch(() => {}));
-      all.filter(r => r.status !== 'kept' && !pend.some(p => p.id === r.id)).forEach(r => pend.push(Object.assign(r, rec && rec.id === r.id ? {} : { status: 'ready' })));
+      adopt(all);
       render();
       pend.filter(p => p.mid === mId && p.status === 'ready').forEach(p => upload(p));
     } catch (e) { console.warn(e); }
   };
+  /** ไฟล์ค้างในเครื่อง → เข้าคิวอัป · status rec ที่ยังเต้นอยู่ = อีกแท็บกำลังอัด ไม่แตะ */
+  let again = 0;
+  function adopt(all) {
+    if (!again && all.some(r => r.status === 'rec' && !(rec && rec.id === r.id) && Date.now() - (r.beat || 0) < 60000)) again = setTimeout(() => { again = 0; mAudioResume(); }, 65000);   // เพิ่งปิดไปไม่ถึงนาที: ดูอีกทีว่ายังอัดอยู่ในแท็บอื่นไหม
+    const L = all.filter(r => r.status !== 'kept' && !pend.some(p => p.id === r.id) && !(r.status === 'rec' && Date.now() - (r.beat || 0) < 60000));
+    L.forEach(r => pend.push(Object.assign(r, rec && rec.id === r.id ? {} : { status: 'ready' }))); return L;
+  }
+  /** เปิดแอปมา มีเสียงค้างของบันทึกไหนก็อัปต่อให้เลย ไม่ต้องรอเปิดบันทึกนั้น */
+  window.mAudioResume = async () => {
+    try { const L = adopt(await getRecs()); if (L.length) { toast(`🎙 มีเสียงค้าง ${L.length} ไฟล์ กำลังอัปต่อ อย่าเพิ่งปิดแอป`); L.forEach(p => upload(p)); } } catch (e) { console.warn(e); }
+  };
   window.mAudioBusy = () => !!rec;
+  /** เสียงเตือนสั้นๆ ตอนไมค์หลุดหรือเก็บเสียงไม่ได้ (คนมักไม่ได้มองจอ) */
+  function beep() { try { const c = new (window.AudioContext || window.webkitAudioContext)(), o = c.createOscillator(), g = c.createGain(); g.gain.value = .15; o.frequency.value = 880; o.connect(g).connect(c.destination); o.start(); o.stop(c.currentTime + .5); o.onended = () => c.close(); } catch (e) {} if (navigator.vibrate) navigator.vibrate([200, 100, 200]); }
 
   /* ---------- อัดเสียง ---------- */
   async function start() {
@@ -134,32 +150,35 @@
         out = dst.stream;
       }
     }
-    const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported(t)) || '';
-    const mr = new MediaRecorder(out, mime ? { mimeType: mime, audioBitsPerSecond: 96000 } : undefined);
+    const safari = /^((?!chrome|chromium|android|crios|edg).)*safari/i.test(navigator.userAgent), kinds = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'];
+    const mime = (safari ? ['audio/mp4', ...kinds] : kinds).find(t => MediaRecorder.isTypeSupported(t)) || '';
+    const off = () => { stream.getTracks().forEach(t => t.stop()); if (tab) tab.getTracks().forEach(t => t.stop()); if (ac) ac.close().catch(() => {}); };
+    let mr;
+    try { mr = new MediaRecorder(out, mime ? { mimeType: mime, audioBitsPerSecond: 96000 } : undefined); } catch (e) { off(); return showStatus('เริ่มอัดไม่ได้: ' + e.message); }
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}   // ขอไม่ให้เบราว์เซอร์ลบเสียงที่ยังไม่ได้อัป
     const type = mr.mimeType || mime || 'audio/webm';
     const now = new Date();
     const r = { id: 'au' + now.getTime().toString(36), mid: mId, mime: type, at: now.toISOString(), status: 'rec', size: 0, dur: 0, marks: [],
       name: baseName() + ' ' + now.toTimeString().slice(0, 5).replace(':', '.') + extOf(type) };
-    rec = { mr, stream, tab, ac, id: r.id, mid: mId, t0: Date.now(), acc: 0, paused: false, n: 0, r };
-    await putRec(r);
+    rec = { mr, stream, tab, ac, id: r.id, mid: mId, t0: Date.now(), acc: 0, paused: false, n: 0, r, saved: Date.now(), got: Date.now() };
+    const me = rec; mem[r.id] = []; r.beat = Date.now();
+    putRec(r).catch(() => {});   // เขียนไม่ได้ก็อัดต่อ เสียงอยู่ในหน่วยความจำ แล้วเตือน
     pend.push(r);
     if (!m.audio) m.audio = [];
     mr.ondataavailable = async e => {
       if (!e.data || !e.data.size) return;
-      const n = rec ? rec.n++ : Date.now();
-      r.size += e.data.size;
-      try { await putPart(r.id, n, e.data); await putRec(Object.assign({}, r, { dur: elapsed() })); } catch (err) { console.warn(err); }
+      r.size += e.data.size; me.got = Date.now();
+      mem[r.id].push({ n: me.n++, blob: e.data }); await flush(me);
     };
     mr.onstop = async () => {
       setTimeout(async () => {   // รอท่อนสุดท้ายลง IndexedDB
         r.dur = elapsed(true); r.status = 'ready';
         await putRec(r).catch(() => {});
-        stream.getTracks().forEach(t => t.stop());
-        if (tab) tab.getTracks().forEach(t => t.stop());
-        if (ac) ac.close().catch(() => {});
+        off();
         clearInterval(rec && rec.timer);
         try { rec && rec.wake && rec.wake.release(); } catch (e) {}
         try { rec && rec.lv && rec.lv.close(); } catch (e) {}
+        await flush(me);
         rec = null;
         $('#auRec').hidden = true;
         render();
@@ -167,32 +186,55 @@
         upload(r);
       }, 400);
     };
-    mr.start(10000);
+    try { mr.start(10000); } catch (e) { off(); rec = null; delete mem[r.id]; pend = pend.filter(x => x.id !== r.id); delRec(r.id).catch(() => {}); render(); return showStatus('เริ่มอัดไม่ได้: ' + e.message); }
+    mDirty(true);   // มีบันทึกรองรับเสียงเสมอ แม้แอปล้มก่อนกดหยุด
     watch(out, stream);
-    try { rec.wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+    try { rec.wake = await navigator.wakeLock.request('screen'); } catch (e) { me.dim = true; }
     $('#auRec').hidden = false; $('#auPause').textContent = '⏸ พัก'; $('#auNote').textContent = 'กำลังอัด';
     rec.timer = setInterval(tick, 500); tick();
     render();
     $('#mAud').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
   /** วัดระดับเสียงระหว่างอัด: เบาไป แตก หรือไมค์ไม่ส่งเสียง = เตือนทันที ไม่ต้องรอมารู้ตอนถอด */
+  /** เขียนท่อนที่ค้างลงเครื่อง สำเร็จแล้วค่อยปล่อยจากหน่วยความจำ */
+  async function flush(me) {
+    if (me.flushing) { await me.flushing; }
+    me.flushing = (async () => {
+      const L = mem[me.id] || [];
+      try { while (L.length) { await putPart(me.id, L[0].n, L[0].blob); L.shift(); } me.r.beat = Date.now(); await putRec(Object.assign({}, me.r, rec === me ? { dur: elapsed() } : {})); me.saved = Date.now(); }
+      catch (err) { console.warn(err); }
+    })();
+    await me.flushing; me.flushing = null;
+  }
+  /** ทุกครึ่งวินาที: เก็บลงเครื่องไม่ได้ หรือไม่มีเสียงใหม่เข้ามา = เตือนแดงค้างไว้ */
+  function guard() {
+    const me = rec, now = Date.now(); if (!me) return;
+    if (me.paused) { me.got = me.saved = now; return; }
+    if ((mem[me.id] || []).length && !me.flushing && now - (me.retry || 0) > 5000) { me.retry = now; flush(me); }
+    const bad = now - me.got > 25000 ? 'ไม่มีเสียงใหม่เข้ามา กดหยุดแล้วอัดใหม่' : now - me.saved > 25000 ? 'เก็บเสียงลงเครื่องไม่ได้ ห้ามปิดแอป กดหยุดเพื่ออัปขึ้น Drive ตอนนี้' : '';
+    if (bad && me.bad !== bad) beep();
+    me.bad = bad; $('#auRec').classList.toggle('bad', !!bad); if (bad) warn('', bad);
+    $('#auNote').textContent = bad ? '⚠️ เสียงอาจไม่ถูกเก็บ' : 'กำลังอัด' + (me.n && !(mem[me.id] || []).length ? ' · เก็บแล้ว' : '') + (me.dim ? ' · จออาจดับเอง แตะจอเป็นระยะ' : '');
+  }
   const WARN = { dead: 'ไมค์ไม่ส่งเสียงเลย ตรวจไมค์หรือหยุดแล้วอัดใหม่', quiet: 'เสียงเบามาก ขยับเครื่องเข้าใกล้คนพูด', clip: 'เสียงดังจนแตก ขยับเครื่องออกห่างอีกนิด' };
   function warn(k, msg) {
     const el = $('#auWarn'); msg = msg || WARN[k] || '';
     if (el.textContent === msg && el.hidden === !msg) return;
+    if (rec && rec.bad && msg !== rec.bad) return;   // เตือนเรื่องเสียงไม่ถูกเก็บสำคัญกว่า
     el.textContent = msg; el.hidden = !msg;
     if (msg && navigator.vibrate) navigator.vibrate(200);
   }
   function watch(out, stream) {
     warn(''); $('#auMarkN').textContent = 'กดตอนมีเรื่องสำคัญ จะได้หาเจอเร็ว';
-    stream.getAudioTracks().forEach(t => { t.onmute = () => warn('', 'ไมค์ถูกโปรแกรมอื่นหรือสายเรียกเข้าดึงไปใช้ ช่วงนี้ไม่มีเสียง'); t.onunmute = () => warn(''); t.onended = () => { if (rec) { stop(); showStatus('ไมค์ถูกตัด เก็บเสียงที่อัดได้แล้ว กด 🔴 อัดเสียง เพื่ออัดต่อเป็นไฟล์ใหม่'); } }; });
+    stream.getAudioTracks().forEach(t => { t.onmute = () => { beep(); warn('', 'ไมค์ถูกโปรแกรมอื่นหรือสายเรียกเข้าดึงไปใช้ ช่วงนี้ไม่มีเสียง'); }; t.onunmute = () => warn(''); t.onended = () => { if (rec) { stop(); beep(); showStatus('ไมค์ถูกตัด เก็บเสียงที่อัดได้แล้ว กด 🔴 อัดเสียง เพื่ออัดต่อเป็นไฟล์ใหม่'); } }; });
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)(), an = ctx.createAnalyser(), mt = MREC.meter();
       an.fftSize = 2048; ctx.createMediaStreamSource(out).connect(an);
       const buf = new Float32Array(an.fftSize); rec.lv = ctx;
       const me = rec, iv = setInterval(() => {   // ถี่พอให้หน้าต่าง 2048 จุดไม่ข้ามเสียงสั้นๆ
         if (rec !== me) return clearInterval(iv);
-        if (rec.paused || ctx.state !== 'running') { mt.reset(); $('#auLv').firstElementChild.style.width = '0'; if (ctx.state === 'suspended') ctx.resume().catch(() => {}); return; }
+        if (rec.paused || ctx.state !== 'running') { mt.reset(); $('#auLv').firstElementChild.style.width = '0'; if (ctx.state !== 'running' && ctx.state !== 'closed') { ctx.resume().catch(() => {}); me.deaf = me.deaf || Date.now(); if (!me.paused && Date.now() - me.deaf > 5000) warn('', 'วัดระดับเสียงไม่ได้ แต่ยังอัดอยู่ แตะจอหนึ่งครั้งเพื่อลองใหม่'); } return; }
+        me.deaf = 0;
         an.getFloatTimeDomainData(buf);
         let sum = 0, pk = 0; for (const v of buf) { sum += v * v; if (Math.abs(v) > pk) pk = Math.abs(v); }
         const rms = Math.sqrt(sum / buf.length);
@@ -224,7 +266,7 @@
     if (final) rec.acc += rec.paused ? 0 : Date.now() - rec.t0, rec.t0 = Date.now();
     return Math.round(s);
   }
-  function tick() { if (rec) { $('#auTime').textContent = fmtDur(elapsed()); } }
+  function tick() { if (rec) { $('#auTime').textContent = fmtDur(elapsed()); guard(); } }
   function pause() {
     if (!rec) return;
     if (rec.paused) { rec.mr.resume(); rec.t0 = Date.now(); rec.paused = false; }
@@ -239,13 +281,14 @@
   document.addEventListener('visibilitychange', async () => {
     if (!rec) return;
     if (document.visibilityState === 'visible') {
-      if (rec.stream.getAudioTracks().some(t => t.readyState === 'ended')) { stop(); showStatus('ไมค์ถูกปิดตอนออกจากแอป เก็บเสียงที่อัดได้แล้ว กด 🔴 อัดเสียง เพื่ออัดต่อเป็นไฟล์ใหม่'); }
-      else if (!rec.wake || rec.wake.released) { try { rec.wake = await navigator.wakeLock.request('screen'); } catch (e) {} }
+      if (rec.stream.getAudioTracks().some(t => t.readyState === 'ended')) { stop(); beep(); showStatus('ไมค์ถูกปิดตอนออกจากแอป เก็บเสียงที่อัดได้แล้ว กด 🔴 อัดเสียง เพื่ออัดต่อเป็นไฟล์ใหม่'); }
+      else if (!rec.wake || rec.wake.released) { try { rec.wake = await navigator.wakeLock.request('screen'); rec.dim = false; } catch (e) { rec.dim = true; } }
     }
   });
   window.addEventListener('beforeunload', e => { if (rec) { e.preventDefault(); e.returnValue = ''; } });
 
   /* ---------- อัปขึ้น Drive ทีละท่อน ---------- */
+  const note = p => putRec(stripFile(p)).catch(() => {});   // จดความคืบหน้าไม่ได้ ต้องไม่ทำให้การอัปล้ม
   async function upload(p) {
     if (busy[p.id] || p.status === 'rec') return;
     busy[p.id] = true; p.err = ''; render();
@@ -253,12 +296,12 @@
       let blob;
       if (files[p.id]) blob = files[p.id];
       else {
-        const parts = await getParts(p.id);
+        const have = await getParts(p.id).catch(() => []), extra = (mem[p.id] || []).filter(x => !have.some(y => y.n === x.n)), parts = have.concat(extra);
         if (!parts.length) throw new Error('ไม่พบเสียงในเครื่องแล้ว');
         blob = new Blob(parts.sort((a, b) => a.n - b.n).map(x => x.blob), { type: p.mime });
       }
       p.size = blob.size;
-      if (!p.session) { p.session = (await api('audio_start', { name: p.name, mime: p.mime, size: p.size })).session; p.offset = 0; if (!files[p.id]) await putRec(stripFile(p)); }
+      if (!p.session) { p.session = (await api('audio_start', { name: p.name, mime: p.mime, size: p.size })).session; p.offset = 0; if (!files[p.id]) await note(p); }
       let file = null, fails = 0, restarts = 0;
       while (!file) {
         try {
@@ -266,14 +309,14 @@
           const r = await api('audio_chunk', { session: p.session, offset: p.offset || 0, total: p.size, mime: p.mime, data: await b64(part) });
           if (r.done) file = r.file; else p.offset = r.next;
           fails = 0;
-          if (!files[p.id]) await putRec(stripFile(p));
+          if (!files[p.id]) await note(p);
           render();
         } catch (err) {
           if (/หมดอายุ/.test(err.message)) {
             // ลิงก์อัปของ Drive หมดอายุ (เช่น ปิดเครื่อง/ปิดแอปค้างไว้นาน) → ขอลิงก์ใหม่แล้วอัปตั้งแต่ต้องเอง เสียงยังอยู่ในเครื่อง
             if (++restarts > 2) { p.session = ''; p.offset = 0; throw err; }
             p.session = (await api('audio_start', { name: p.name, mime: p.mime, size: p.size })).session; p.offset = 0; fails = 0;
-            if (!files[p.id]) await putRec(stripFile(p));
+            if (!files[p.id]) await note(p);
             render(); continue;
           }
           if (++fails > 3) throw err;
@@ -283,13 +326,15 @@
       }
       attach(p.mid, { id: file.id, name: p.name, url: file.url, mime: p.mime, size: file.size || p.size, dur: p.dur || 0, at: p.at, rec: p.id.startsWith('au') ? 1 : 0, marks: p.marks || [] });
       if (files[p.id]) await delRec(p.id).catch(() => {});
+      else if ((mem[p.id] || []).length) await delRec(p.id).catch(() => {});   // ในเครื่องมีไม่ครบ ไม่เก็บไว้ฟัง ใช้จาก Drive
       else await putRec(Object.assign(stripFile(p), { status: 'kept', drive: file.id, keptAt: Date.now(), session: '' })).catch(() => {});
-      delete files[p.id];
+      delete files[p.id]; delete mem[p.id];
       pend = pend.filter(x => x.id !== p.id);
       toast('🎙 อัปเสียงขึ้น Drive แล้ว');
     } catch (err) {
       p.err = 'อัปไม่สำเร็จ: ' + err.message + (navigator.onLine ? '' : ' (ไม่มีเน็ต)');
-      if (!files[p.id]) await putRec(stripFile(p)).catch(() => {});
+      if (!files[p.id]) await note(p);
+      setTimeout(() => { if (pend.includes(p) && !busy[p.id]) upload(p); }, 60000);   // ลองใหม่เองทุกนาที
     } finally { delete busy[p.id]; render(); }
   }
   const stripFile = p => { const o = Object.assign({}, p); delete o.err; return o; };
@@ -306,9 +351,10 @@
     const d = drafts()[mid];
     if (d) { d.data.audio = (d.data.audio || []).concat(a); const all = drafts(); all[mid] = d; LS.set('meetDrafts', all); }
     const o = items.find(x => x.id === mid);
-    const data = d ? d.data : o ? Object.assign({}, o.data || {}, { audio: ((o.data || {}).audio || []).concat(a) }) : null;
-    if (!data) return;
-    if (o) upsert(Object.assign({}, o, { data }));
+    const data = d ? d.data : o ? Object.assign({}, o.data || {}, { audio: ((o.data || {}).audio || []).concat(a) })
+      : { type: 'meet', title: a.name.replace(/\.[a-z0-9]+$/i, ''), when: '', place: '', people: [], sections: [], todos: [], asks: [], decs: [], audio: [a] };   // บันทึกหายไปแล้ว: สร้างให้ เสียงต้องหาเจอ
+    upsert(Object.assign({}, o || { id: mid, kind: 'meet', created: new Date().toISOString().slice(0, 19), title: data.title }, { data }));
+    if ($('#auAuto').checked && data.audio.length === 1) order([a], { note: mid, title: data.title || a.name }).then(() => api('inbox_save', { item: { id: mid, kind: 'meet', data, text: meetText(data) } })).then(r => upsert(r.item)).catch(e => console.warn(e));
     api('inbox_save', { item: { id: mid, kind: 'meet', data, text: meetText(data) } }).then(r => { upsert(Object.assign(r.item, { _pending: false })); if (d) dropDraft(mid); }).catch(() => {});
   }
 
@@ -343,9 +389,9 @@
     b.disabled = true; b.textContent = 'กำลังส่ง…';
     try {
       // เวลาเริ่มเชื่อได้เฉพาะไฟล์ที่อัดในแอป ไฟล์ที่อัปมารู้แค่เวลาอัป
-      const r = await api('audio_set', { note: mId, title: m.title || baseName(), name: baseName(), files: L.map(a => ({ id: a.id, name: a.name, copy: (a.tibd || {}).id || '', start: a.rec ? Date.parse(a.at) / 1000 : null })) });
+      const r = await api('audio_set', { note: mId, title: m.title || baseName(), old: L.map(a => (a.tibd || {}).name || ''), name: baseName(), files: L.map(a => ({ id: a.id, name: a.name, copy: (a.tibd || {}).id || '', start: a.rec ? Date.parse(a.at) / 1000 : null })) });
       note.mics = { ids: L.map(a => a.id), name: r.name, tibd: { name: r.name, at: r.at } };
-      L.forEach((a, i) => { if (!a.tibd) a.tibd = { id: r.files[i].id, name: r.files[i].name, at: r.at, set: 1 }; });
+      L.forEach((a, i) => { a.tibd = Object.assign({}, a.tibd || { id: r.files[i].id, name: r.files[i].name, at: r.at }, { set: 1 }); });
       if (m === note) { render(); mDirty(true); toast('ส่งแล้ว ถอดเสร็จกด 📝 ผลถอดรวม'); }
     } catch (err) { showStatus('รวมไฟล์ไม่สำเร็จ: ' + err.message); render(); }
   });
@@ -363,8 +409,8 @@
     if (!a) return;
     if (act === 'tx') return window.mTxOpen && mTxOpen(a);
     if (act === 'rm') {
-      if (!confirm('เอาเสียง "' + a.name + '" ออกจากบันทึก? ไฟล์ใน Drive จะย้ายไปถังขยะ (กู้คืนได้ใน 30 วัน)')) return;
-      m.audio.splice(i, 1); render(); mDirty(true);
+      if (!confirm('เอาเสียง "' + a.name + '" ออกจากบันทึก? ไฟล์ใน Drive จะย้ายไปถังขยะ (กู้คืนได้ใน 30 วัน)' + (a.tibd ? '\nสำเนาและผลถอดในโฟลเดอร์ของระบบถอดเสียงยังอยู่ ลบเองใน Drive ถ้าไม่ต้องการ' : ''))) return;
+      m.gone = [...new Set([...(m.gone || []), a.id])].slice(-50); m.audio.splice(i, 1); render(); mDirty(true);
       api('audio_rm', { id: a.id }).catch(err => showStatus('ย้ายไฟล์ไปถังขยะไม่สำเร็จ: ' + err.message));
     }
     if (act === 'tibd') {
@@ -374,13 +420,17 @@
       catch (err) { b.disabled = false; b.textContent = '🎧 ถอดเสียง'; showStatus('ส่งไม่สำเร็จ: ' + err.message); }
     }
   });
+  /** ใบสั่งถอดหนึ่งไฟล์: ชื่อผลไม่ซ้ำใคร แอปกับคอมใช้ชื่อเดียวกันเสมอ */
+  async function order(L, o) {
+    const a = L[0], r = await api('audio_set', Object.assign({ name: a.name.replace(/\.[a-z0-9]{2,5}$/i, ''), files: [{ id: a.id, name: a.name, copy: (a.tibd || {}).id || '', start: null }] }, o));
+    a.tibd = { id: r.files[0].id, name: r.name, at: r.at }; return r;
+  }
   /** ส่งสำเนาเข้าโฟลเดอร์ไฟล์เสียงของระบบถอดเสียง TIBD → คอมที่รัน tibd-autotx ถอดให้เองแล้ววาง transcript ข้างกัน */
   async function sendTibd(a, quiet) {
-    const r = await api('audio_tibd', { id: a.id, name: a.name, note: mId, title: m.title || a.name });
-    a.tibd = { id: r.copy.id, name: r.copy.name, at: new Date().toISOString() };
+    const r = await order([a], { note: mId, title: m.title || a.name });
     render(); mDirty(true);
     if (quiet) toast('🎧 ส่งถอดเสียงแล้ว · ถอดเสร็จแล้วกด 📝 ผลถอด อ่านได้ในแอป');
-    else copyText('ถอดเสียงไฟล์ "' + r.copy.name + '" ในโฟลเดอร์ไฟล์เสียงประชุม แล้วทำรายงานเข้า "1 รอยืนยัน"', '🎧 ส่งแล้ว · ถ้าคอมถอดเสียงไม่ได้เปิดอยู่ วางข้อความที่คัดลอกไว้สั่ง Claude ได้');
+    else copyText('ถอดเสียงไฟล์ "' + r.files[0].name + '" ในโฟลเดอร์ไฟล์เสียงประชุม แล้วทำรายงานเข้า "1 รอยืนยัน"', '🎧 ส่งแล้ว · ถ้าคอมถอดเสียงไม่ได้เปิดอยู่ วางข้อความที่คัดลอกไว้สั่ง Claude ได้');
   }
 
   /** เสียงของไฟล์นี้ไว้ฟังคู่กับผลถอด: เครื่องที่อัดเองมีอยู่แล้ว · เครื่องอื่นโหลดจาก Drive ทีละท่อนแล้วจำไว้ 7 วัน */

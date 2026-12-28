@@ -450,6 +450,7 @@ $('#cDel').addEventListener('click', async () => {
 });
 
 /* ===================== 📋 บันทึกประชุม / ดูงาน ===================== */
+let mBase = '';   // เวลาบันทึกล่าสุดที่เครื่องนี้เห็น ใช้รู้ว่าอีกเครื่องแก้ไปแล้ว
 let m = null, mId = '', mCur = 0, mTimer = 0, mSaving = null;
 let mPicked = 0, mLiveT = 0, mLiveTick = 0, mLiveLast = -2;   // 📅 ช่วงที่กำลังเป็นอยู่
 
@@ -555,12 +556,12 @@ async function uploadSlides(i) {
   mState(ok ? `📎 แนบไฟล์แล้ว ${ok} ไฟล์` : '');
 }
 const drafts = () => LS.get('meetDrafts', {});
-function putDraft() { const d = drafts(); d[mId] = { data: m, at: Date.now() }; LS.set('meetDrafts', d); }
+function putDraft() { const d = drafts(); d[mId] = { data: m, at: Date.now(), base: mBase }; LS.set('meetDrafts', d); }
 function dropDraft(id) { const d = drafts(); delete d[id]; LS.set('meetDrafts', d); }
 
 function openMeet(o, type) {
   const dr = o ? drafts()[o.id] : null;
-  mId = o ? o.id : uid('m');
+  mId = o ? o.id : uid('m'); mBase = dr ? dr.base || '' : o ? o.updated || '' : '';
   m = dr ? dr.data : o ? JSON.parse(JSON.stringify(o.data || {})) : { type: type || 'meet', title: '', when: nowLocal(), place: '', people: [], sections: [], todos: [], asks: [], decs: [] };
   ['people', 'sections', 'todos', 'asks', 'decs'].forEach(k => { if (!Array.isArray(m[k])) m[k] = []; });
   mCur = Math.max(0, m.sections.length - 1);
@@ -809,6 +810,7 @@ function mRenderSum() {
 $('#mSum').addEventListener('input', e => { m.summary = e.target.value; mDirty(); });
 $('#mSumCopy').addEventListener('click', () => copyText(m.summary || '', '📋 คัดลอกสรุปแล้ว วางใน LINE ได้เลย'));
 $('#mSumGo').addEventListener('click', async () => {
+  if (mFromTx()) return showStatus('บันทึกนี้มีข้อความจากผลถอดเสียง จึงไม่ส่งให้ AI ภายนอก คัดลอกข้อความไปใช้เองได้');
   const raw = meetText(m);
   if (raw.split('\n').length < 3) return toast('ยังจดน้อยไป จดเพิ่มอีกนิดก่อนนะครับ');
   if ((m.summary || '').trim() && !confirm('สรุปใหม่ทับของเดิม? (ถ้าแก้สรุปเองไว้จะหาย)')) return;
@@ -868,6 +870,7 @@ function mRenderArc() {
     ${v ? `<p class="arc-v">⚠ จุดที่ต้องตรวจในหน้ายืนยัน ${v} จุด: ${esc(d.verify_items.slice(0, 4).map(x => x.item).join(' · '))}</p>` : ''}`;
 }
 $('#mArcGo').addEventListener('click', async () => {
+  if (mFromTx()) return showStatus('บันทึกนี้มีข้อความจากผลถอดเสียง จึงไม่ส่งให้ AI ภายนอก ใช้ปุ่มทำร่างแบบไม่ใช้ AI แทน');
   const raw = meetText(m);
   if (raw.split('\n').length < 3) return toast('ยังจดน้อยไป จดเพิ่มอีกนิดก่อนนะครับ');
   if ((m.arc || {}).fileId && !confirm('ทำร่างใหม่จากบันทึกล่าสุด? (ต้องกดส่งอีกครั้ง ระบบจะเขียนทับไฟล์เดิมถ้ายังไม่ได้ยืนยัน)')) return;
@@ -973,8 +976,9 @@ async function mSave() {
   const id = mId, data = compact(m);
   if (!data.title && !data.sections.length && !data.people.length && !data.todos.length && !(data.audio || []).length) return;
   mState('⏳ กำลังบันทึก…');
-  mSaving = api('inbox_save', { item: { id, kind: 'meet', data, text: meetText(data) } })
+  mSaving = api('inbox_save', { item: { id, kind: 'meet', data, text: meetText(data), base: mBase } })
     .then(r => {
+      if (id === mId && m) { mBase = r.item.updated || mBase; if (r.item.merged) mAdopt(r.item.data); }
       const cur = drafts()[id];
       if (cur && JSON.stringify(cur.data) === JSON.stringify(m)) dropDraft(id);
       upsert(Object.assign(r.item, { _pending: false }));
@@ -984,6 +988,16 @@ async function mSave() {
     .finally(() => { mSaving = null; });
   return mSaving;
 }
+/** อีกเครื่องเพิ่มเสียง งาน หรือข้อตกลงไว้ หลังบ้านรวมให้แล้ว → เติมลงหน้าที่เปิดอยู่ ไม่ทับที่กำลังพิมพ์ */
+function mAdopt(d) {
+  const gone = m.gone || [], have = new Set((m.audio || []).map(a => a.id)); let n = 0;
+  (d.audio || []).forEach(a => { if (!have.has(a.id) && gone.indexOf(a.id) < 0) { m.audio = (m.audio || []).concat(a); n++; } });
+  ['todos', 'decs', 'asks'].forEach(k => (d[k] || []).forEach(x => { if (!m[k].some(y => y.t === x.t)) { m[k].push(x); n++; } }));
+  if (!m.mics && d.mics) { m.mics = d.mics; n++; }
+  if (n) { mRenderAll(); if (window.mAudioRender) mAudioRender(); toast('อีกเครื่องแก้บันทึกนี้ไว้ รวมให้แล้ว'); }
+}
+/** กติกา: ผลถอดเสียงประชุมห้ามส่งให้ AI ภายนอก */
+const mFromTx = () => ['todos', 'decs', 'asks'].some(k => (m[k] || []).some(x => x.src !== undefined && x.a));
 async function mClose() {
   if (window.mAudioBusy && mAudioBusy() && !confirm('กำลังอัดเสียงอยู่ ออกจากบันทึกแล้วจะหยุดอัด (เสียงที่อัดแล้วเก็บไว้ครบ) ออกเลยไหม?')) return;
   if ($('#mDlg').open) $('#mDlg').close();
@@ -1017,7 +1031,7 @@ async function flushDrafts() {
   for (const [id, d] of Object.entries(drafts())) {
     if ($('#mDlg').open && id === mId) continue;
     try {
-      const r = await api('inbox_save', { item: { id, kind: 'meet', data: compact(d.data), text: meetText(d.data) } });
+      const r = await api('inbox_save', { item: { id, kind: 'meet', data: compact(d.data), text: meetText(d.data), base: d.base || '' } });
       dropDraft(id); upsert(r.item);
     } catch (e) { return; }
   }

@@ -61,6 +61,8 @@ function audioTx_(p) {
   if (best) return { state: 'done', text: txRead_(best), file: best.getId(), edited: false, mics: txMics_(p, since) };
   let st = null;
   try { const s = dir.getFilesByName(TX_STATUS); if (s.hasNext()) st = JSON.parse(txRead_(s.next())); } catch (e) {}
+  const bad = st && Array.isArray(st.failed) ? st.failed.filter(f => txStem_(f.name) === stem && Date.parse(f.at) > since)[0] : null;
+  if (bad) return { state: 'fail', msg: String(bad.msg || '').slice(0, 160) };
   if (st && txStem_(st.file) === stem) return { state: 'run', pct: Number(st.pct) || 0, seen: st.at || '' };
   const q = st && Array.isArray(st.queue) ? st.queue.map(txStem_).indexOf(stem) : -1;
   if (q >= 0) return { state: 'queue', n: q + 1 + (st.file ? 1 : 0), seen: st.at || '' };
@@ -112,11 +114,13 @@ function txList_(fn) {
   try { let L = []; try { L = JSON.parse(props.getProperty('TX_WATCH') || '[]'); } catch (e) {} L = fn(L) || L; props.setProperty('TX_WATCH', JSON.stringify(L.slice(-20))); return L; } finally { lock.releaseLock(); }
 }
 function txWatch_(name, p) {
-  try { const s = txStem_(name); txList_(L => L.filter(x => x.s !== s && x.s !== txStem_(p.old)).concat({ s: s, at: Date.now(), title: String(p.title || s).slice(0, 80), note: String(p.note || '').slice(0, 60) })); } catch (e) { console.warn('txWatch: ' + e); }   // แจ้งเตือนพลาดได้ แต่การส่งเสียงต้องไม่ล้ม
+  try { const s = txStem_(name); txList_(L => L.filter(x => x.s !== s && [].concat(p.old || []).map(txStem_).indexOf(x.s) < 0).concat({ s: s, at: Date.now(), title: String(p.title || s).slice(0, 80), note: String(p.note || '').slice(0, 60) })); } catch (e) { console.warn('txWatch: ' + e); }   // แจ้งเตือนพลาดได้ แต่การส่งเสียงต้องไม่ล้ม
 }
 /** สรุปว่าต้องแจ้งอะไร (แยกไว้ให้ทดสอบได้) done = มีผลแล้ว · st = สถานะจากคอมที่ถอด */
 function txSay_(x, done, st, now) {
   if (done) return { drop: 1, msg: '📝 ถอดเสียงเสร็จแล้ว\n' + x.title };
+  const bad = st && Array.isArray(st.failed) ? st.failed.filter(f => txStem_(f.name) === x.s && Date.parse(f.at) > x.at)[0] : null;
+  if (bad) return { drop: 1, msg: '❌ ถอดเสียงไม่สำเร็จ\n' + x.title + '\nเปิดผลถอดในแอปแล้วกดถอดใหม่ เสียงยังอยู่ครบ' };
   if (now - x.at > 14 * 864e5) return { drop: 1 };
   if (x.w) return {};
   const old = st && st.at ? now - Date.parse(st.at) : 1e15, mine = st && txStem_(st.file) === x.s;

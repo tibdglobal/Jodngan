@@ -333,6 +333,8 @@ function meetSend_(p) {
     } catch (e) { if (/ยืนยันไปแล้ว/.test(e.message)) throw e; }
   }
   const key = 'jodkrob-' + String(p.name || Utilities.formatDate(new Date(), TZ, 'yyyyMMdd-HHmm')).replace(/[^\w-]/g, '').slice(0, 40);
+  const dup = folder.getFilesByName(key + '.minute.json');   // คำตอบครั้งก่อนหลุดกลางทาง = เขียนทับร่างเดิม ไม่สร้างซ้ำ
+  if (dup.hasNext()) { const d = dup.next(); if (!d.isTrashed()) { d.setContent(text); return { fileId: d.getId(), name: d.getName(), updated: true, confirmUrl: c.url ? c.url + '?page=confirm' : '' }; } }
   const f = folder.createFile(Utilities.newBlob(text, 'application/json', key + '.minute.json'));
   return { fileId: f.getId(), name: f.getName(), updated: false, confirmUrl: c.url ? c.url + '?page=confirm' : '' };
 }

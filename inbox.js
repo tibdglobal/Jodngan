@@ -111,10 +111,14 @@ async function api(action, payload = {}) {
   if (!data.ok) throw new Error(data.error || 'เกิดข้อผิดพลาด');
   return data;
 }
-function showStatus(msg, ok) { const el = $('#status'); el.textContent = msg || ''; el.hidden = !msg; el.classList.toggle('ok', !!ok); }
+/** ข้อความต้องอยู่ในหน้าต่างที่เปิดบนสุด ไม่งั้นโดนบังมองไม่เห็น (เคยบังคำเตือนว่าไมค์หลุดระหว่างอัด) */
+function onTop(el) { const d = [...document.querySelectorAll('dialog[open]')].pop(); if (!el.home) { el.home = document.createComment(''); el.before(el.home); } if (d) d.append(el); else el.home.after(el); el.classList.toggle('over', !!d); }
+document.addEventListener('close', () => ['#status', '#toast'].forEach(k => { const el = $(k); if (el && !el.hidden) onTop(el); }), true);
+function showStatus(msg, ok) { const el = $('#status'); onTop(el); el.onclick = () => { el.hidden = true; }; el.textContent = msg || ''; el.hidden = !msg; el.classList.toggle('ok', !!ok); }
 function upsert(o) { const i = items.findIndex(x => x.id === o.id); if (i > -1) items[i] = o; else items.push(o); LS.set('inbox', items); }
 function drop(id) { items = items.filter(x => x.id !== id); LS.set('inbox', items); }
 function toast(msg) {
+  onTop($('#toast'));
   $('#toastMsg').textContent = msg;
   $('#toast').hidden = false;
   clearTimeout(toastTimer);
@@ -580,3 +584,5 @@ document.addEventListener('click', e => {
   e.preventDefault();
   openViewer([{ id: a.dataset.view, url: a.href }], 0);
 });
+/* เสียงที่อัดค้างในเครื่อง: อัปต่อทันทีที่เปิดแอป (รอสคริปต์อัดเสียงโหลดก่อน) */
+window.addEventListener('load', () => setTimeout(() => { if (window.mAudioResume && cfg.key) mAudioResume(); }, 2500));

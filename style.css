@@ -2470,3 +2470,7 @@ img[data-thid]:not([src]) { background: var(--sunken); min-height: 60px; }
 .tx-alt small { display: block; color: var(--muted); font-size: calc(12px * var(--fs, 1)); }
 .tx-ed .c-btns .tx-alt { flex: 1 0 100%; }
 #txMic { white-space: nowrap; }
+
+/* ข้อความเตือนที่ต้องลอยเหนือหน้าต่างที่เปิดอยู่ */
+.status.over { position: fixed; z-index: 70; left: 12px; right: 12px; top: calc(10px + env(safe-area-inset-top)); margin: 0; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); cursor: pointer; }
+.au-rec.bad { outline: 2px solid var(--warn); }

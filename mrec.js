@@ -47,8 +47,8 @@
   const NUMW = '(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)';
   const UNIT = '(?:บาท|เปอร์เซ็นต์|เปอร์เซนต์|กิโล|กรัม|ลิตร|มิลลิ|ตัน|ชิ้น|กล่อง|วัน|เดือน|ปี|ดอลลาร์|ยูโร|องศา|ไร่)';
   const NUM = new RegExp(`\\d|${NUMW}{2,}|${NUMW}\\s?${UNIT}|\\b(?:eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|percent)\\b`, 'i');
-  /** จุดที่ควรฟังซ้ำ: loop = เสียงวน · num = มีตัวเลข · lang = ไม่แน่ใจว่าพูดภาษาอะไร (l.q) · '' = ปกติ */
-  const flag = l => l.ok ? '' : l.loop ? 'loop' : l.q ? 'lang' : NUM.test(l.x) ? 'num' : '';
+  /** จุดที่ควรฟังซ้ำ: loop = เสียงวน · num = มีตัวเลข · lost = ฟังไม่ออก · lang = ไม่แน่ใจว่าพูดภาษาอะไร · diff = สองโมเดลได้ยินคนละเรื่อง (l.q) · '' = ปกติ หรือตัวเลขที่สองโมเดลตรงกัน (l.same) */
+  const flag = l => l.ok ? '' : l.loop ? 'loop' : /\[ฟังไม่ออก\]/.test(l.x) ? 'lost' : l.q ? l.q : NUM.test(l.x) && !l.same ? 'num' : '';
 
   /** ชื่อคนที่อาจถอดผิด: คำหลังคำนำหน้าชื่อ คล้ายชื่อเล่นที่รู้จักแต่ไม่ตรง ต่างกันตัวอักษรเดียว → [{a, b}] แค่เสนอ ไม่แก้เอง */
   const HON = '(?:พี่|คุณ|น้อง|อาจารย์|ดร\\.?|หมอ|ลุง)', MARKS = /[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]/g;

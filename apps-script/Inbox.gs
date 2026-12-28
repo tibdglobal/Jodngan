@@ -73,6 +73,23 @@ function linkTitle_(url) {
   } catch (e) { return ''; }
 }
 
+/** สองเครื่องแก้บันทึกเดียวกัน: เสียงห้ามหายเสมอ (เว้นแต่กดเอาออก อยู่ใน gone) · อีกเครื่องแก้ไปก่อน = เก็บงาน/ข้อตกลง/คำถามของทั้งสองฝั่ง */
+function meetMerge_(d, old, clash) {
+  let n = 0; const gone = d.gone = (d.gone || []).concat(old.gone || []).filter((x, i, a) => a.indexOf(x) === i).slice(-50);
+  if (!gone.length) delete d.gone;
+  const A = (d.audio || []).filter(a => gone.indexOf(a.id) < 0); if (A.length !== (d.audio || []).length) n++;
+  (old.audio || []).forEach(a => {
+    if (gone.indexOf(a.id) >= 0) return;
+    const b = A.filter(x => x.id === a.id)[0];
+    if (!b) { A.push(a); n++; } else if (clash) ['tibd', 'tx', 'ok', 'who'].forEach(k => { if (b[k] === undefined && a[k] !== undefined && !(k !== 'tibd' && b.redo)) { b[k] = a[k]; n++; } });
+  });
+  if (A.length || d.audio) d.audio = A;
+  if (clash) {
+    ['todos', 'decs', 'asks'].forEach(k => { const L = d[k] || (d[k] = []); (old[k] || []).forEach(x => { if (!L.some(y => y.t === x.t)) { L.push(x); n++; } }); });
+    if (!d.mics && old.mics) { d.mics = old.mics; n++; }
+  }
+  return n > 0;
+}
 /** บันทึก/แก้ (ส่งมาเฉพาะบางช่องได้) */
 function inboxSave_(t) {
   if (!t) throw new Error('ไม่มีข้อมูล');
@@ -87,7 +104,8 @@ function inboxSave_(t) {
   if (o.book === undefined) o.book = '';
   if (t.only === 'remind' && cur) { o.updated = now; inboxWrite_(o, row); return o; }   // แก้เฉพาะ ⏰/📌 ไม่แตะข้อความ
   if (t.kind === 'card' || t.kind === 'meet') {   // การ์ดข้อมูล / บันทึกประชุม: เก็บเป็น JSON + ข้อความไว้ค้นหา
-    const d = t.data || {};
+    const d = t.data || {}; let merged = false;
+    if (t.kind === 'meet' && cur && cur.data) merged = meetMerge_(d, cur.data, t.base !== undefined && t.base !== '' && t.base !== cur.updated);
     if (JSON.stringify(d).length > 45000) throw new Error('บันทึกยาวเกินไป ลองแยกเป็น 2 บันทึก หรือลบรูปบางรูป');
     o.kind = t.kind; o.data = d; o.url = ''; o.file = null;
     o.title = String(d.title || '').trim().slice(0, 200);
@@ -96,7 +114,7 @@ function inboxSave_(t) {
     if (!o.title && !o.text) throw new Error('ยังไม่มีข้อมูล');
     o.updated = now;
     inboxWrite_(o, row);
-    return o;
+    return merged ? Object.assign({}, o, { merged: true }) : o;
   }
   if (t.text !== undefined) o.text = String(t.text).trim().slice(0, 5000);
   const u = String(o.text || '').match(URL_RE);
