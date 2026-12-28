@@ -150,7 +150,7 @@
         out = dst.stream;
       }
     }
-    const safari = /^((?!chrome|chromium|android|crios|edg).)*safari/i.test(navigator.userAgent), kinds = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'];
+    const safari = /iphone|ipad|ipod/i.test(navigator.userAgent) || (/mac/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1) || /^((?!chrome|chromium|android|crios|edg).)*safari/i.test(navigator.userAgent), kinds = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'];
     const mime = (safari ? ['audio/mp4', ...kinds] : kinds).find(t => MediaRecorder.isTypeSupported(t)) || '';
     const off = () => { stream.getTracks().forEach(t => t.stop()); if (tab) tab.getTracks().forEach(t => t.stop()); if (ac) ac.close().catch(() => {}); };
     let mr;
@@ -198,13 +198,12 @@
   /** วัดระดับเสียงระหว่างอัด: เบาไป แตก หรือไมค์ไม่ส่งเสียง = เตือนทันที ไม่ต้องรอมารู้ตอนถอด */
   /** เขียนท่อนที่ค้างลงเครื่อง สำเร็จแล้วค่อยปล่อยจากหน่วยความจำ */
   async function flush(me) {
-    if (me.flushing) { await me.flushing; }
-    me.flushing = (async () => {
+    const run = async () => {   // ทีละรอบเสมอ และเอาออกเฉพาะท่อนที่เขียนสำเร็จจริง
       const L = mem[me.id] || [];
-      try { while (L.length) { await putPart(me.id, L[0].n, L[0].blob); L.shift(); } me.r.beat = Date.now(); await putRec(Object.assign({}, me.r, rec === me ? { dur: elapsed() } : {})); me.saved = Date.now(); }
+      try { while (L.length) { const x = L[0]; await putPart(me.id, x.n, x.blob); if (L[0] === x) L.shift(); } me.r.beat = Date.now(); await putRec(Object.assign({}, me.r, rec === me ? { dur: elapsed() } : {})); me.saved = Date.now(); }
       catch (err) { console.warn(err); }
-    })();
-    await me.flushing; me.flushing = null;
+    };
+    const p = me.flushing = (me.flushing || Promise.resolve()).then(run); await p; if (me.flushing === p) me.flushing = null;
   }
   /** ทุกครึ่งวินาที: เก็บลงเครื่องไม่ได้ หรือไม่มีเสียงใหม่เข้ามา = เตือนแดงค้างไว้ */
   function guard() {

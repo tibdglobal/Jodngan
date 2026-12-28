@@ -36,7 +36,7 @@
   let heads = {};   // บรรทัดที่เริ่มเปลี่ยนคนพูด {ลำดับบรรทัด: หมายเลขคน}
   function setHeads() { heads = {}; let last = -1; P.lines.forEach((l, i) => { const k = who[l.t]; if (k >= 0 && k !== last) { heads[i] = k; last = k; } }); }
   function rowHtml(l, i) {
-    const al = alts[l.t] || [], why = l => { const f = MREC.flag(l), d = al.filter(x => !x.same); if (!f) return ''; if (f === 'loop') return 'ถอดวนซ้ำ ควรฟังอีกครั้ง'; if (f === 'lang') return 'ไม่แน่ใจว่าพูดภาษาอะไร'; if (f === 'diff') return 'สองโมเดลได้ยินไม่เหมือนกันเลย'; if (f === 'lost') return 'เครื่องฟังไม่ออก แตะเวลาเพื่อฟังเอง'; return d.length ? '' : al.length ? 'มีตัวเลข · ' + al.map(x => x.src).join(' และ ') + ' ได้ตรงกัน' : 'มีตัวเลข'; };
+    const al = alts[l.t] || [], why = l => { const f = MREC.flag(l), d = al.filter(x => !x.same); if (!f) return ''; if (f === 'loop') return 'ถอดวนซ้ำ ควรฟังอีกครั้ง'; if (f === 'lang') return 'ไม่แน่ใจว่าพูดภาษาอะไร'; if (f === 'odd') return 'มีคำที่โมเดลชอบแต่งเอง ฟังให้แน่ใจ'; if (f === 'diff') return 'สองโมเดลได้ยินไม่เหมือนกันเลย'; if (f === 'lost') return 'เครื่องฟังไม่ออก แตะเวลาเพื่อฟังเอง'; return d.length ? '' : al.length ? 'มีตัวเลข · ' + al.map(x => x.src).join(' และ ') + ' ได้ตรงกัน' : 'มีตัวเลข'; };
     const f = MREC.flag(l), mk = (marks[i] || []).map(k => MREC.MARK[k] ? MREC.MARK[k][0] : '').join(''), on = picked(l);
     const k = heads[i], hint = i === edit ? MREC.nameHints(l.x, (people || []).concat((m.people || []).map(p => p.name || p))) : [];
     return `<div class="tx-l${i === cur ? ' now' : ''}${f ? ' ' + f : ''}" data-i="${i}">
@@ -102,7 +102,7 @@
       fixes = f.fixes || []; P = MREC.parse(r.text);
       if (!P.lines.length) { P = null; return wait('<b>ไม่มีข้อความในผลถอด</b><p>เสียงอาจเงียบหรือเบาเกินไป ลองเปิดฟังไฟล์ใน Drive</p>'); }
       if (!r.edited) P.lines = MREC.unloop(P.lines).map(l => Object.assign(l, { x: MREC.applyFixes(l.x, fixes) }));   // ฉบับแก้แล้วไม่แตะซ้ำ
-      const ok = new Set(a.ok || []); P.lines.forEach(l => { if (ok.has(l.t)) l.ok = 1; const al = alts[l.t] || [], nu = al.filter(x => !x.kind || x.kind === 'num'); l.q = al.some(x => x.kind === 'lang') ? 'lang' : al.some(x => x.kind === 'diff') ? 'diff' : ''; l.same = nu.length > 0 && nu.every(x => x.same); });
+      const ok = new Set(a.ok || []), hear = new Set((M || {}).hear || []), digits = x => (x.match(/\d[\d,]*(?:\.\d+)?/g) || []).map(n => +n.replace(/,/g, '')).sort().join();   // ผลรุ่นก่อนบอกว่าเลขตรงกันไว้หลวมไป เทียบใหม่ P.lines.forEach(l => { if (ok.has(l.t)) l.ok = 1; const al = alts[l.t] || [], nu = al.filter(x => !x.kind || x.kind === 'num'); l.q = al.some(x => x.kind === 'lang') ? 'lang' : al.some(x => x.kind === 'diff') ? 'diff' : ''; l.same = nu.length > 0 && nu.every(x => x.same && ((M || {}).ver >= 7 || digits(x.x) === digits(l.x))); if (!l.q && hear.has(l.t)) l.q = 'odd'; });
       if (a.id === 'mics') a.dur = P.dur;
       marks = MREC.markLines(P.lines, MREC.midMarks(T, T.map(t => (t.a || {}).marks || [])));
       const lost = T.filter(t => !t.matched).length; if (lost) state(`มี ${lost} ไฟล์ที่ไม่เจอช่วงซ้ำกัน วางต่อกันตามลำดับ`);

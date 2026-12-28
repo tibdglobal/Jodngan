@@ -978,7 +978,7 @@ async function mSave() {
   mState('⏳ กำลังบันทึก…');
   mSaving = api('inbox_save', { item: { id, kind: 'meet', data, text: meetText(data), base: mBase } })
     .then(r => {
-      if (id === mId && m) { mBase = r.item.updated || mBase; if (r.item.merged) mAdopt(r.item.data); }
+      if (id === mId && m) { mBase = r.queued || !r.item.updated ? '' : r.item.updated; if (r.item.merged) mAdopt(r.item.data); }
       const cur = drafts()[id];
       if (cur && JSON.stringify(cur.data) === JSON.stringify(m)) dropDraft(id);
       upsert(Object.assign(r.item, { _pending: false }));
