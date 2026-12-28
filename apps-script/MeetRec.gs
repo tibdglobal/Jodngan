@@ -71,7 +71,8 @@ function audioTx_(p) {
 
 function audioPart_(p) {
   const f = DriveApp.getFileById(String(p.id || ''));
-  if (!txIn_(f, audioFolder_().getId())) throw new Error('ไม่ใช่ไฟล์เสียงของกล่องฝาก');
+  const tibd = props.getProperty('MEET_AUDIO_ID');   // ฟังได้ทั้งไฟล์ในกล่องฝากและในโฟลเดอร์ไฟล์เสียงประชุม
+  if (!txIn_(f, audioFolder_().getId()) && !(tibd && txIn_(f, tibd))) throw new Error('ไม่ใช่ไฟล์เสียงประชุม');
   const total = f.getSize(), from = Math.max(0, Math.floor(Number(p.offset) || 0));
   if (from >= total) return { data: '', next: total, total: total };
   const to = Math.min(total, from + TX_PART) - 1;
